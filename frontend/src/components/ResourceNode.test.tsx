@@ -1,0 +1,57 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { ReactFlowProvider } from 'reactflow';
+import { ResourceNode } from './ResourceNode';
+
+const makeNodeProps = (type: string, label: string, providerType: string) => ({
+  id: 'test-1',
+  type: 'resourceNode',
+  data: {
+    label,
+    type,
+    providerType,
+    properties: { instance_type: 't3.medium' },
+    onDelete: () => {},
+  },
+  selected: false,
+  isConnectable: true,
+  xPos: 0,
+  yPos: 0,
+  zIndex: 0,
+  dragging: false,
+});
+
+const renderNode = (type: string, label: string, providerType: string) =>
+  render(
+    <ReactFlowProvider>
+      <ResourceNode {...(makeNodeProps(type, label, providerType) as any)} />
+    </ReactFlowProvider>
+  );
+
+describe('ResourceNode', () => {
+  it('renders the node label', () => {
+    renderNode('compute', 'Web Server', 'aws_instance');
+    expect(screen.getByText('Web Server')).toBeInTheDocument();
+  });
+
+  it('renders the provider type', () => {
+    renderNode('compute', 'Web Server', 'aws_instance');
+    expect(screen.getByText('aws_instance')).toBeInTheDocument();
+  });
+
+  it('renders instance type from properties', () => {
+    renderNode('compute', 'Web Server', 'aws_instance');
+    expect(screen.getByText('t3.medium')).toBeInTheDocument();
+  });
+
+  it('renders the correct node type label', () => {
+    renderNode('storage', 'My Bucket', 'aws_s3_bucket');
+    expect(screen.getByText('My Bucket')).toBeInTheDocument();
+    expect(screen.getByText('aws_s3_bucket')).toBeInTheDocument();
+  });
+
+  it('renders delete button', () => {
+    renderNode('network', 'VPC', 'aws_vpc');
+    expect(screen.getByTitle('Delete Node')).toBeInTheDocument();
+  });
+});

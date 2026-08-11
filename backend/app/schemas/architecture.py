@@ -1,5 +1,6 @@
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+from datetime import datetime
 
 
 class PositionSchema(BaseModel):
@@ -26,7 +27,6 @@ class ConnectionSchema(BaseModel):
         populate_by_name = True
 
 
-
 class ArchitectureSchema(BaseModel):
     version: str = "1.0"
     provider: str = "aws"
@@ -40,7 +40,27 @@ class ArchitectureCreateRequest(BaseModel):
     architecture: ArchitectureSchema
 
 
+class ArchitectureUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    architecture: Optional[ArchitectureSchema] = None
+
+
+class ArchitectureResponse(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    provider: str
+    region: str
+    architecture_json: Dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class ArchitectureRecord(BaseModel):
     id: Optional[int] = None
+    project_id: Optional[int] = None
     name: str
     architecture_json: Dict[str, Any]
