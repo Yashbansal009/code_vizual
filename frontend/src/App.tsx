@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import ReactFlow, { Background, Controls, MiniMap, addEdge, useEdgesState, useNodesState } from 'reactflow';
 import 'reactflow/dist/style.css';
+import './styles.css';
 import { ArchitectureService } from './services/api';
 import { ResourceNode } from './components/ResourceNode';
 import { useDesignerStore } from './store/designerStore';
@@ -8,56 +9,80 @@ import { Architecture, ResourceNodeData } from './types';
 
 const nodeTypes = { resourceNode: ResourceNode };
 
+type ResourceCategory = 'Compute' | 'Storage' | 'Network' | 'Security' | 'Database';
+
 type ResourceOption = {
   id: string;
   label: string;
+  subLabel: string;
   type: string;
   providerType: string;
+  category: ResourceCategory;
+  icon: string;
 };
 
-function App() {
+export function App() {
   const { provider, region, setProvider, setRegion, reset } = useDesignerStore();
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
-  const [projectName, setProjectName] = useState('phase1-project');
-  const [status, setStatus] = useState('Ready');
+  const [projectName, setProjectName] = useState('Web Server 01 Project');
+  const [status, setStatus] = useState('Operational');
   const [architectures, setArchitectures] = useState<any[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ResourceCategory>('Compute');
+  const [history, setHistory] = useState<Array<{ id: string; title: string; time: string }>>([
+    { id: '1', title: "Added 'Web Server 01'", time: '15 mins ago by You' },
+    { id: '2', title: 'Changed Instance Type', time: '2 mins ago by You' },
+  ]);
 
   useEffect(() => {
-    ArchitectureService.list().then(setArchitectures).catch(() => setStatus('Unable to load saved projects'));
+    ArchitectureService.list()
+      .then(setArchitectures)
+      .catch(() => setStatus('Backend Offline'));
   }, []);
 
   const resourceOptions = useMemo<ResourceOption[]>(
     () => [
-      { id: 'vpc', label: 'VPC', type: 'network', providerType: 'aws_vpc' },
-      { id: 'subnet', label: 'Subnet', type: 'network', providerType: 'aws_subnet' },
-      { id: 'ec2', label: 'EC2', type: 'compute', providerType: 'aws_instance' },
-      { id: 'sg', label: 'Security Group', type: 'security', providerType: 'aws_security_group' },
-      { id: 'lb', label: 'Load Balancer', type: 'load_balancer', providerType: 'aws_lb' },
-      { id: 'rds', label: 'RDS', type: 'database', providerType: 'aws_rds_instance' },
-      { id: 's3', label: 'S3', type: 'storage', providerType: 'aws_s3_bucket' },
-      { id: 'iam', label: 'IAM Role', type: 'identity', providerType: 'aws_iam_role' },
-      { id: 'asg', label: 'Auto Scaling', type: 'scaling', providerType: 'aws_autoscaling_group' },
-      { id: 'cw', label: 'CloudWatch', type: 'monitoring', providerType: 'aws_cloudwatch' },
+      { id: 'ec2', label: 'EC2 Instance', subLabel: 'Virtual Server', type: 'compute', providerType: 'aws_instance', category: 'Compute', icon: 'dns' },
+      { id: 'lambda', label: 'Lambda', subLabel: 'Serverless Function', type: 'compute', providerType: 'aws_lambda_function', category: 'Compute', icon: 'functions' },
+      { id: 'asg', label: 'Auto Scaling', subLabel: 'Scale Group', type: 'scaling', providerType: 'aws_autoscaling_group', category: 'Compute', icon: 'expand' },
+
+      { id: 's3', label: 'S3 Bucket', subLabel: 'Object Storage', type: 'storage', providerType: 'aws_s3_bucket', category: 'Storage', icon: 'folder' },
+      { id: 'rds', label: 'RDS Database', subLabel: 'Relational Database', type: 'database', providerType: 'aws_rds_instance', category: 'Storage', icon: 'database' },
+
+      { id: 'igw', label: 'Internet Gateway', subLabel: 'VPC Gateway', type: 'network', providerType: 'aws_internet_gateway', category: 'Network', icon: 'public' },
+      { id: 'vpc', label: 'VPC Network', subLabel: 'Virtual Private Cloud', type: 'network', providerType: 'aws_vpc', category: 'Network', icon: 'hub' },
+      { id: 'subnet', label: 'Subnet', subLabel: 'Network Subnet', type: 'network', providerType: 'aws_subnet', category: 'Network', icon: 'grid_view' },
+      { id: 'lb', label: 'Load Balancer', subLabel: 'App Load Balancer', type: 'load_balancer', providerType: 'aws_lb', category: 'Network', icon: 'alt_route' },
+
+      { id: 'sg', label: 'Security Group', subLabel: 'Firewall Rules', type: 'security', providerType: 'aws_security_group', category: 'Security', icon: 'shield' },
+      { id: 'iam', label: 'IAM Role', subLabel: 'Identity & Access', type: 'identity', providerType: 'aws_iam_role', category: 'Security', icon: 'badge' },
     ],
     []
   );
 
+  const activeResources = useMemo(
+    () => resourceOptions.filter((item) => item.category === activeTab),
+    [resourceOptions, activeTab]
+  );
+
   const addResource = (resource: ResourceOption) => {
+    const newNodeId = `${resource.id}-${Date.now()}`;
     const newNode = {
-      id: `${resource.id}-${Date.now()}`,
+      id: newNodeId,
       type: 'resourceNode',
-      position: { x: 100 + nodes.length * 40, y: 100 + nodes.length * 40 },
+      position: { x: 220 + nodes.length * 40, y: 150 + nodes.length * 35 },
       data: {
         label: resource.label,
         type: resource.type,
         providerType: resource.providerType,
-        properties: {},
-        onDelete: () => setNodes((current) => current.filter((node) => node.id !== newNode.id)),
+        properties: { instance_type: 't3.medium' },
+        onDelete: () => setNodes((current) => current.filter((node) => node.id !== newNodeId)),
       } as ResourceNodeData,
     };
     setNodes((current) => [...current, newNode]);
+    setSelectedNodeId(newNodeId);
+    setHistory((prev) => [{ id: String(Date.now()), title: `Added '${resource.label}'`, time: 'Just now by You' }, ...prev]);
   };
 
   const handleSave = async () => {
@@ -70,7 +95,7 @@ function App() {
         type: node.data.type,
         provider_type: node.data.providerType,
         name: node.data.label,
-        properties: {},
+        properties: node.data.properties ?? {},
         position: node.position,
       })),
       connections: edges.map((edge) => ({
@@ -83,11 +108,11 @@ function App() {
 
     try {
       await ArchitectureService.create(projectName, architecture);
-      setStatus('Saved successfully');
+      setStatus('Saved Architecture Successfully');
       const saved = await ArchitectureService.list();
       setArchitectures(saved);
     } catch {
-      setStatus('Failed to save');
+      setStatus('Failed to save architecture');
     }
   };
 
@@ -119,18 +144,17 @@ function App() {
       );
       setProvider(architecture.provider);
       setRegion(architecture.region);
-      setStatus(`Loaded project ${id}`);
+      setProjectName(result.record.name);
+      setStatus(`Loaded Architecture #${id}`);
     } catch {
-      setStatus('Failed to load');
+      setStatus('Failed to load project');
     }
   };
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
 
   const updateSelectedNode = (updates: Partial<ResourceNodeData>) => {
-    if (!selectedNodeId) {
-      return;
-    }
+    if (!selectedNodeId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedNodeId
@@ -141,125 +165,264 @@ function App() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f5f7fb', padding: 24 }}>
-      <h1 style={{ marginBottom: 16 }}>AI-Assisted Visual Cloud Infrastructure Designer</h1>
-      <p style={{ marginBottom: 24 }}>Phase 1 foundation with provider-aware architecture and save/load support.</p>
+    <div className="bg-background text-on-background h-screen w-screen overflow-hidden font-body-md text-body-md select-none relative flex flex-col">
+      <div className="ambient-glow" />
 
-      <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
-        <label>
-          Project name
-          <input value={projectName} onChange={(e) => setProjectName(e.target.value)} style={{ display: 'block', marginTop: 4 }} />
-        </label>
-        <label>
-          Provider
-          <select value={provider} onChange={(e) => setProvider(e.target.value)} style={{ display: 'block', marginTop: 4 }}>
-            <option value="aws">AWS</option>
-          </select>
-        </label>
-        <label>
-          Region
-          <select value={region} onChange={(e) => setRegion(e.target.value)} style={{ display: 'block', marginTop: 4 }}>
-            <option value="ap-south-1">ap-south-1</option>
-            <option value="us-east-1">us-east-1</option>
-            <option value="eu-west-1">eu-west-1</option>
-          </select>
-        </label>
-        <button onClick={handleSave}>Save architecture</button>
-        <button onClick={() => reset()}>Reset canvas</button>
-      </div>
+      {/* TOP BAR HEADER */}
+      <header className="fixed w-full top-0 z-50 border-b border-white/10 shadow-[0_0_40px_rgba(6,182,212,0.05)] bg-surface/30 backdrop-blur-xl flex justify-between items-center px-gutter h-16">
+        <div className="flex items-center gap-4">
+          <span className="material-symbols-outlined text-primary text-3xl">cloud_queue</span>
+          <span className="font-headline-md text-headline-md font-bold text-primary tracking-tight">
+            Cloud Vizual
+          </span>
+          <span className="ml-2 px-2 py-0.5 rounded bg-primary/10 border border-primary/20 text-[10px] text-primary uppercase tracking-widest font-bold">
+            Portfolio Project
+          </span>
+          <div className="h-6 w-px bg-white/10 mx-2" />
 
-      <div style={{ display: 'flex', gap: 16, marginBottom: 16 }}>
-        <div>
-          <h3>Resource palette</h3>
-          {resourceOptions.map((resource) => (
-            <button key={resource.id} onClick={() => addResource(resource)} style={{ display: 'block', marginBottom: 8 }}>
-              Add {resource.label}
-            </button>
-          ))}
-        </div>
-        <div style={{ flex: 1 }}>
-          <div style={{ height: 560, border: '1px solid #d1d5db', background: '#fff', borderRadius: 12 }}>
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={(params) => setEdges((current) => addEdge(params, current))}
-              onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-              onPaneClick={() => setSelectedNodeId(null)}
-              nodeTypes={nodeTypes}
-              fitView
-            >
-              <MiniMap />
-              <Controls />
-              <Background />
-            </ReactFlow>
+          {/* Context Pills */}
+          <div className="flex gap-2 font-label-sm text-label-sm">
+            <div className="px-3 py-1.5 rounded-full bg-surface-container-high/50 border border-white/5 text-on-surface-variant flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#FF9900]" />
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                className="bg-transparent border-none text-on-surface focus:outline-none cursor-pointer"
+              >
+                <option value="aws" className="bg-surface">AWS</option>
+              </select>
+            </div>
+            <div className="px-3 py-1.5 rounded-full bg-surface-container-high/50 border border-white/5 text-on-surface-variant">
+              <select
+                value={region}
+                onChange={(e) => setRegion(e.target.value)}
+                className="bg-transparent border-none text-on-surface focus:outline-none cursor-pointer"
+              >
+                <option value="ap-south-1" className="bg-surface">ap-south-1</option>
+                <option value="us-east-1" className="bg-surface">us-east-1</option>
+                <option value="eu-west-1" className="bg-surface">eu-west-1</option>
+              </select>
+            </div>
           </div>
         </div>
+
+        <div className="flex items-center gap-4">
+          <button onClick={() => setNodes([])} className="p-2 rounded-lg text-on-surface-variant hover:bg-white/5 transition-colors" title="Clear Canvas">
+            <span className="material-symbols-outlined">undo</span>
+          </button>
+          <button onClick={() => reset()} className="p-2 rounded-lg text-on-surface-variant hover:bg-white/5 transition-colors" title="Reset All">
+            <span className="material-symbols-outlined">redo</span>
+          </button>
+
+          {/* Save Action Button */}
+          <button
+            onClick={handleSave}
+            className="px-6 py-2 rounded-lg bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold shadow-[0_0_20px_rgba(6,182,212,0.4)] hover:bg-primary transition-all active:scale-95 flex items-center gap-2"
+          >
+            <span className="material-symbols-outlined text-[18px]">save</span>
+            Save Architecture
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN APP WORKSPACE */}
+      <div className="flex-1 flex mt-16 mb-8 relative w-full h-[calc(100vh-6rem)]">
+        {/* LEFT SIDEBAR: NavigationDrawer */}
+        <nav className="h-full w-64 border-r border-white/10 bg-surface-container-low/30 backdrop-blur-xl flex flex-col z-40 transition-all duration-200">
+          <div className="p-6 border-b border-white/5">
+            <h2 className="font-headline-md text-headline-md text-primary">Resources</h2>
+          </div>
+
+          {/* Nav Category Tabs */}
+          <div className="flex w-full border-b border-white/5">
+            {(['Compute', 'Storage', 'Network', 'Security'] as ResourceCategory[]).map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setActiveTab(cat)}
+                className={`flex-1 py-3 text-center font-label-sm text-[11px] hover:bg-white/5 transition-colors flex flex-col items-center gap-1 border-b-2 ${
+                  activeTab === cat
+                    ? 'bg-primary/10 text-primary border-primary font-bold'
+                    : 'text-on-surface-variant border-transparent'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  {cat === 'Compute' ? 'memory' : cat === 'Storage' ? 'database' : cat === 'Network' ? 'hub' : 'shield'}
+                </span>
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Resource Palette Options */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {activeResources.map((resource) => (
+              <div
+                key={resource.id}
+                onClick={() => addResource(resource)}
+                className="group p-3 rounded-lg bg-[rgba(255,255,255,0.03)] border border-[rgba(255,255,255,0.08)] hover:border-primary/50 hover:bg-surface-container/50 transition-all cursor-grab flex items-center justify-between"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded bg-[#FF9900]/10 border border-[#FF9900]/20 flex items-center justify-center text-[#FF9900]">
+                    <span className="material-symbols-outlined text-[18px]">{resource.icon}</span>
+                  </div>
+                  <div>
+                    <div className="font-label-sm text-label-sm text-on-surface">{resource.label}</div>
+                    <div className="text-[10px] text-on-surface-variant">{resource.subLabel}</div>
+                  </div>
+                </div>
+                <button className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-white/10 text-on-surface-variant transition-all">
+                  <span className="material-symbols-outlined text-[16px]">add</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </nav>
+
+        {/* CENTRAL CANVAS: React Flow */}
+        <main className="flex-1 relative overflow-hidden bg-dot-grid">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={(params) => setEdges((current) => addEdge({ ...params, animated: true }, current))}
+            onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+            onPaneClick={() => setSelectedNodeId(null)}
+            nodeTypes={nodeTypes}
+            fitView
+          >
+            <MiniMap />
+            <Controls />
+            <Background color="rgba(255,255,255,0.08)" gap={24} size={1} />
+          </ReactFlow>
+        </main>
+
+        {/* RIGHT SIDEBAR: Property Inspector & History */}
+        <aside className="w-80 h-full bg-surface-container-low/30 backdrop-blur-xl border-l border-white/10 flex flex-col z-40">
+          <div className="p-6 border-b border-white/5 flex justify-between items-center">
+            <h2 className="font-headline-md text-headline-md text-on-surface">Inspector</h2>
+            <span className="material-symbols-outlined text-on-surface-variant text-[20px]">tune</span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            {/* Selected Node Properties */}
+            <div className="p-6 border-b border-white/5 space-y-6">
+              {selectedNode ? (
+                <>
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary border border-primary/20">
+                      <span className="material-symbols-outlined">dns</span>
+                    </div>
+                    <div>
+                      <div className="font-label-sm text-xs text-primary uppercase tracking-wider">SELECTED NODE</div>
+                      <div className="font-body-md text-body-md text-on-surface font-semibold">
+                        {selectedNode.data.label}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block font-label-sm text-label-sm text-on-surface-variant mb-1">Instance Name</label>
+                      <input
+                        className="w-full bg-[rgba(255,255,255,0.03)] border border-[rgba(255,255,255,0.08)] rounded-lg px-3 py-2 text-on-surface font-body-md text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all placeholder:text-neutral-500"
+                        type="text"
+                        value={selectedNode.data.label}
+                        onChange={(e) => updateSelectedNode({ label: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label-sm text-label-sm text-on-surface-variant mb-1">Instance Type</label>
+                      <select
+                        className="w-full bg-[rgba(255,255,255,0.03)] border border-[rgba(255,255,255,0.08)] rounded-lg px-3 py-2 text-on-surface font-body-md text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all appearance-none"
+                        value={String(selectedNode.data.properties?.instance_type ?? 't3.medium')}
+                        onChange={(e) =>
+                          updateSelectedNode({
+                            properties: {
+                              ...(selectedNode.data.properties ?? {}),
+                              instance_type: e.target.value,
+                            },
+                          })
+                        }
+                      >
+                        <option className="bg-surface" value="t2.micro">t2.micro</option>
+                        <option className="bg-surface" value="t3.medium">t3.medium</option>
+                        <option className="bg-surface" value="t3.large">t3.large</option>
+                        <option className="bg-surface" value="m5.large">m5.large</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-label-sm text-label-sm text-on-surface-variant mb-1">AMI ID</label>
+                      <input
+                        className="w-full bg-[rgba(255,255,255,0.03)] border border-[rgba(255,255,255,0.08)] rounded-lg px-3 py-2 text-on-surface font-body-md text-body-md font-mono text-sm focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all"
+                        type="text"
+                        value="ami-0c55b159cbfafe1f0"
+                        readOnly
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-on-surface-variant text-center py-6">
+                  Select a node on canvas to inspect and edit its properties.
+                </div>
+              )}
+            </div>
+
+            {/* Saved Architectures & History */}
+            <div className="p-6 space-y-4">
+              <h3 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
+                Saved Projects ({architectures.length})
+              </h3>
+              {architectures.map((entry) => (
+                <div key={entry.id} className="p-3 rounded-lg border border-white/5 bg-[rgba(255,255,255,0.02)] flex justify-between items-center">
+                  <div>
+                    <div className="font-label-sm text-xs text-on-surface font-semibold">{entry.name}</div>
+                    <div className="text-[10px] text-on-surface-variant">ID: #{entry.id}</div>
+                  </div>
+                  <button
+                    onClick={() => handleLoad(entry.id)}
+                    className="px-3 py-1 rounded bg-primary/10 border border-primary/20 text-primary text-xs hover:bg-primary/20 transition-all"
+                  >
+                    Load
+                  </button>
+                </div>
+              ))}
+
+              <h3 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider pt-4">
+                Project History
+              </h3>
+              <div className="space-y-4 relative before:absolute before:inset-0 before:ml-[9px] before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-white/10 before:to-transparent">
+                {history.map((item, idx) => (
+                  <div key={item.id} className="relative flex items-center">
+                    <div className={`flex items-center justify-center w-5 h-5 rounded-full border shrink-0 relative z-10 ${
+                      idx === 0 ? 'border-primary bg-surface text-primary shadow-[0_0_10px_rgba(6,182,212,0.5)]' : 'border-white/20 bg-surface'
+                    }`}>
+                      {idx === 0 && <span className="w-1.5 h-1.5 bg-primary rounded-full" />}
+                    </div>
+                    <div className="w-[calc(100%-2.5rem)] p-3 rounded-lg border border-white/5 bg-[rgba(255,255,255,0.02)] ml-4">
+                      <div className="font-label-sm text-xs text-on-surface">{item.title}</div>
+                      <div className="text-[10px] text-on-surface-variant mt-1">{item.time}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
 
-      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', marginTop: 16 }}>
-        <div style={{ flex: 1 }}>
-          <strong>Status:</strong> {status}
+      {/* FOOTER STATUS BAR */}
+      <footer className="fixed bottom-0 left-0 w-full h-8 px-4 flex justify-between items-center z-50 bg-surface-container-lowest/50 backdrop-blur-md border-t border-white/10 font-label-sm text-label-sm cursor-default">
+        <div className="text-on-surface-variant">© 2024 • College Project Portfolio</div>
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2 hover:text-primary transition-colors text-on-surface-variant">
+            <span className="w-2 h-2 rounded-full bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+            System Status: {status}
+          </div>
+          <div className="text-on-surface-variant hover:text-primary transition-colors">v1.0.0-edu</div>
         </div>
-        <div style={{ width: 280, padding: 12, border: '1px solid #d1d5db', borderRadius: 8, background: '#fff' }}>
-          <h3 style={{ marginTop: 0 }}>Edit selected resource</h3>
-          {selectedNode ? (
-            <>
-              <label style={{ display: 'block', marginBottom: 8 }}>
-                Name
-                <input
-                  value={selectedNode.data.label}
-                  onChange={(e) => updateSelectedNode({ label: e.target.value })}
-                  style={{ display: 'block', width: '100%', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ display: 'block', marginBottom: 8 }}>
-                Instance type
-                <input
-                  value={String(selectedNode.data.properties.instance_type ?? '')}
-                  onChange={(e) =>
-                    updateSelectedNode({
-                      properties: {
-                        ...(selectedNode.data.properties ?? {}),
-                        instance_type: e.target.value,
-                      },
-                    })
-                  }
-                  style={{ display: 'block', width: '100%', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ display: 'block' }}>
-                Description
-                <input
-                  value={String(selectedNode.data.properties.description ?? '')}
-                  onChange={(e) =>
-                    updateSelectedNode({
-                      properties: {
-                        ...(selectedNode.data.properties ?? {}),
-                        description: e.target.value,
-                      },
-                    })
-                  }
-                  style={{ display: 'block', width: '100%', marginTop: 4 }}
-                />
-              </label>
-            </>
-          ) : (
-            <span>Select a resource to edit its properties.</span>
-          )}
-        </div>
-      </div>
-      <div style={{ marginTop: 12 }}>
-        <h3>Saved architectures</h3>
-        <ul>
-          {architectures.map((entry) => (
-            <li key={entry.id}>
-              {entry.name} ({entry.id}) <button onClick={() => handleLoad(entry.id)}>Load</button>
-            </li>
-          ))}
-        </ul>
-      </div>
+      </footer>
     </div>
   );
 }
