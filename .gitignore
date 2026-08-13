@@ -33,6 +33,7 @@ frontend/node_modules.zip
 
 # TypeScript build artifacts
 *.tsbuildinfo
+*.timestamp-*.mjs
 vite.config.d.ts
 vite.config.js
 

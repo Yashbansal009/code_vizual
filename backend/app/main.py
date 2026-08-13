@@ -35,6 +35,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.get("/")
+def root():
+    return {
+        "message": "Cloud Infrastructure Designer API",
+        "docs": "/docs",
+        "health": "/api/health",
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
 app.include_router(architecture_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(providers_router, prefix="/api")
+

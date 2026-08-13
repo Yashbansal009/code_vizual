@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ArchitectureService, ProjectService, ProviderService } from './api';
 
 const mockFetch = (data: any, ok = true) => {
-  global.fetch = vi.fn().mockResolvedValue({
+  globalThis.fetch = vi.fn().mockResolvedValue({
     ok,
     json: async () => data,
   } as Response);
