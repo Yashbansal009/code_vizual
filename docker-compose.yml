@@ -21,13 +21,20 @@ services:
     volumes:
       - ./backend:/app
     command: >
-      sh -c "pip install -r requirements.txt &&
+      sh -c "which terraform > /dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq wget unzip && wget -q https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip && unzip -q -o terraform_1.10.5_linux_amd64.zip -d /usr/local/bin/ && rm -f terraform_1.10.5_linux_amd64.zip) &&
+             pip install -r requirements.txt &&
              alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      # Ollama is optional — AI features are disabled if unavailable
+      # On Windows/Mac: host.docker.internal resolves to host machine
+      # On Linux: use your host IP instead (e.g., http://172.17.0.1:11434)
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL_PREFERENCE=${OLLAMA_MODEL_PREFERENCE:-auto}
     depends_on:
       postgres:
         condition: service_healthy

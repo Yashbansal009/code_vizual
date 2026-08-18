@@ -14,15 +14,28 @@ import app.models.architecture  # noqa: F401
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Create all tables on startup (fallback; Alembic is preferred in production)."""
+    """Create all tables on startup and ensure default project exists."""
     Base.metadata.create_all(bind=engine)
+    # Seed default project (id=1) if projects table is empty
+    from app.database.session import SessionLocal
+    from app.models.project import Project
+    db = SessionLocal()
+    try:
+        if not db.query(Project).filter(Project.id == 1).first():
+            default_project = Project(id=1, name="Default Project", description="Default workspace project")
+            db.add(default_project)
+            db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
     yield
 
 
 app = FastAPI(
     title="Cloud Infrastructure Designer API",
-    description="Phase 1 — Visual Cloud Architecture Designer",
-    version="1.0.0",
+    description="Phase 2 — Visual Designer + Validation + Cost Estimation + Terraform + Local AI",
+    version="2.0.0",
     lifespan=lifespan,
 )
 

@@ -19,10 +19,16 @@ export interface Connection {
   relationship: string;
 }
 
+export interface ApplicationMetadata {
+  name: string;
+  container_image?: string;
+}
+
 export interface Architecture {
   version: string;
   provider: string;
   region: string;
+  application?: ApplicationMetadata;
   resources: Resource[];
   connections: Connection[];
 }
@@ -33,4 +39,106 @@ export interface ResourceNodeData {
   providerType: string;
   properties: Record<string, unknown>;
   onDelete: () => void;
+}
+
+// ============================================================
+// Phase 2 Types
+// ============================================================
+
+export type Severity = 'error' | 'warning' | 'info';
+
+export interface ValidationFinding {
+  rule_id: string;
+  severity: Severity;
+  title: string;
+  description: string;
+  resource_id?: string;
+  resource_name?: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  findings: ValidationFinding[];
+  can_generate_terraform: boolean;
+}
+
+export interface ResourceCostEstimate {
+  resource_id: string;
+  resource_name: string;
+  resource_type: string;
+  category: string;
+  monthly_cost_usd: number;
+  description: string;
+}
+
+export interface CostEstimate {
+  provider: string;
+  region: string;
+  currency: string;
+  monthly_estimate: number;
+  disclaimer: string;
+  resources: ResourceCostEstimate[];
+  categories: Record<string, number>;
+}
+
+export interface TerraformFiles {
+  main_tf: string;
+  variables_tf: string;
+  outputs_tf: string;
+  providers_tf: string;
+  versions_tf: string;
+}
+
+export interface TerraformResult {
+  architecture_id?: number;
+  files: TerraformFiles;
+  formatted: boolean;
+  validated: boolean;
+  validation_output: string;
+  terraform_available: boolean;
+  error?: string;
+}
+
+export interface AIAnalysisArea {
+  area: string;
+  finding: string;
+  severity: string;
+  suggestion: string;
+}
+
+export interface AIAnalysisResult {
+  model_used: string;
+  analysis_areas: AIAnalysisArea[];
+  summary: string;
+}
+
+export interface AIRecommendation {
+  rule_id?: string;
+  title: string;
+  description: string;
+  priority: string;
+}
+
+export interface AIRecommendationsResult {
+  model_used: string;
+  recommendations: AIRecommendation[];
+  summary: string;
+}
+
+export interface AIArchitectureProposal {
+  model_used: string;
+  prompt: string;
+  architecture: Architecture;
+  explanation: string;
+  warnings: string[];
+}
+
+export interface AIStatusResponse {
+  available: boolean;
+  model?: string;
+  models_found: string[];
+  message: string;
 }

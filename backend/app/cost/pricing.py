@@ -1,0 +1,122 @@
+"""Static AWS pricing data — approximate monthly costs in USD.
+
+Source: AWS public pricing pages (ap-south-1 / us-east-1 / eu-west-1).
+These are ESTIMATES only. Actual prices vary. Last updated: 2025.
+
+Structure: pricing[provider][region][resource_type][instance_type] = monthly_usd
+"""
+
+# EC2 monthly cost (730 hrs/month, On-Demand Linux)
+EC2_PRICING = {
+    "ap-south-1": {
+        "t2.micro":   8.47,
+        "t3.micro":   8.76,
+        "t3.small":  17.52,
+        "t3.medium": 35.04,
+        "t3.large":  70.08,
+        "m5.large":  87.60,
+        "m5.xlarge": 175.20,
+    },
+    "us-east-1": {
+        "t2.micro":   8.47,
+        "t3.micro":   7.59,
+        "t3.small":  15.18,
+        "t3.medium": 30.37,
+        "t3.large":  60.74,
+        "m5.large":  70.08,
+        "m5.xlarge": 140.16,
+    },
+    "eu-west-1": {
+        "t2.micro":   9.50,
+        "t3.micro":   9.20,
+        "t3.small":  18.40,
+        "t3.medium": 36.80,
+        "t3.large":  73.60,
+        "m5.large":  87.60,
+        "m5.xlarge": 175.20,
+    },
+}
+EC2_DEFAULT = 35.04  # t3.medium fallback
+
+# RDS monthly cost (730 hrs/month, Single-AZ, On-Demand)
+RDS_PRICING = {
+    "ap-south-1": {
+        "db.t3.micro":   14.60,
+        "db.t3.small":   29.20,
+        "db.t3.medium":  58.40,
+        "db.m5.large":  149.64,
+    },
+    "us-east-1": {
+        "db.t3.micro":   12.41,
+        "db.t3.small":   24.82,
+        "db.t3.medium":  49.64,
+        "db.m5.large":  124.10,
+    },
+    "eu-west-1": {
+        "db.t3.micro":   15.33,
+        "db.t3.small":   30.66,
+        "db.t3.medium":  61.32,
+        "db.m5.large":  155.52,
+    },
+}
+RDS_DEFAULT = 58.40
+
+# S3 — per GB-month (first 50 TB)
+S3_PER_GB = {
+    "ap-south-1": 0.025,
+    "us-east-1":  0.023,
+    "eu-west-1":  0.023,
+}
+S3_DEFAULT_GB = 50  # assume 50 GB
+
+# ALB — fixed + per LCU
+ALB_MONTHLY = {
+    "ap-south-1": 18.00,
+    "us-east-1":  18.00,
+    "eu-west-1":  20.00,
+}
+ALB_DEFAULT = 18.00
+
+# VPC — free, but NAT Gateway if present
+VPC_MONTHLY = 0.0
+NAT_GATEWAY_MONTHLY = {
+    "ap-south-1": 45.00,
+    "us-east-1":  32.40,
+    "eu-west-1":  36.00,
+}
+NAT_DEFAULT = 45.00
+
+# IAM — free
+IAM_MONTHLY = 0.0
+
+# CloudWatch — approximate basic monitoring
+CLOUDWATCH_MONTHLY = {
+    "ap-south-1": 5.00,
+    "us-east-1":  3.00,
+    "eu-west-1":  3.50,
+}
+CLOUDWATCH_DEFAULT = 5.00
+
+# ASG — charged per underlying EC2 instances (we estimate 2 instances)
+ASG_MULTIPLIER = 2  # estimate 2 instances average
+
+
+def get_ec2_cost(region: str, instance_type: str) -> float:
+    return EC2_PRICING.get(region, {}).get(instance_type, EC2_DEFAULT)
+
+
+def get_rds_cost(region: str, instance_class: str) -> float:
+    return RDS_PRICING.get(region, {}).get(instance_class, RDS_DEFAULT)
+
+
+def get_s3_cost(region: str, storage_gb: float = S3_DEFAULT_GB) -> float:
+    rate = S3_PER_GB.get(region, 0.023)
+    return rate * storage_gb
+
+
+def get_alb_cost(region: str) -> float:
+    return ALB_MONTHLY.get(region, ALB_DEFAULT)
+
+
+def get_cloudwatch_cost(region: str) -> float:
+    return CLOUDWATCH_MONTHLY.get(region, CLOUDWATCH_DEFAULT)

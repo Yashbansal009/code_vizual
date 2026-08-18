@@ -8,8 +8,8 @@ class AWSProvider:
     regions = ["ap-south-1", "us-east-1", "eu-west-1"]
 
     resource_types = {
-        "network": ["aws_vpc", "aws_subnet"],
-        "compute": ["aws_instance"],
+        "network": ["aws_vpc", "aws_subnet", "aws_internet_gateway"],
+        "compute": ["aws_instance", "aws_lambda_function"],
         "security": ["aws_security_group"],
         "load_balancer": ["aws_lb"],
         "database": ["aws_rds_instance"],

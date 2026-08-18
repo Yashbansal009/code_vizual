@@ -82,9 +82,71 @@ export class ArchitectureService {
     return response.json();
   }
 
+  // --- Phase 2 methods ---
+
   static async validate(id: number) {
     const response = await fetch(`${API_BASE}/architectures/${id}/validate`, { method: 'POST' });
     if (!response.ok) throw new Error('Failed to validate architecture');
+    return response.json();
+  }
+
+  static async getCost(id: number) {
+    const response = await fetch(`${API_BASE}/architectures/${id}/cost`);
+    if (!response.ok) throw new Error('Failed to estimate cost');
+    return response.json();
+  }
+
+  static async generateTerraform(id: number) {
+    const response = await fetch(`${API_BASE}/architectures/${id}/terraform/generate`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to generate Terraform' }));
+      throw Object.assign(new Error(err?.detail?.message || 'Failed to generate Terraform'), { data: err });
+    }
+    return response.json();
+  }
+
+  static async getTerraform(id: number) {
+    const response = await fetch(`${API_BASE}/architectures/${id}/terraform`);
+    if (!response.ok) throw new Error('Failed to get Terraform');
+    return response.json();
+  }
+
+  static async aiAnalyze(id: number) {
+    const response = await fetch(`${API_BASE}/architectures/${id}/ai/analyze`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'AI unavailable' }));
+      throw Object.assign(new Error(err?.detail?.message || 'AI unavailable'), { data: err, aiUnavailable: true });
+    }
+    return response.json();
+  }
+
+  static async aiRecommendations(id: number) {
+    const response = await fetch(`${API_BASE}/architectures/${id}/ai/recommendations`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'AI unavailable' }));
+      throw Object.assign(new Error(err?.detail?.message || 'AI unavailable'), { data: err, aiUnavailable: true });
+    }
+    return response.json();
+  }
+}
+
+export class AIService {
+  static async status() {
+    const response = await fetch(`${API_BASE}/ai/status`);
+    if (!response.ok) throw new Error('Failed to check AI status');
+    return response.json();
+  }
+
+  static async generate(prompt: string, provider = 'aws', region = 'ap-south-1') {
+    const response = await fetch(`${API_BASE}/ai/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, provider, region }),
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'AI unavailable' }));
+      throw Object.assign(new Error(err?.detail?.message || 'AI unavailable'), { data: err, aiUnavailable: true });
+    }
     return response.json();
   }
 }

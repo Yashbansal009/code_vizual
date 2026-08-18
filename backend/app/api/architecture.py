@@ -87,10 +87,171 @@ def export_architecture(architecture_id: int, db: Session = Depends(get_db)):
     return result
 
 
+# ============================================================
+# PHASE 2 ENDPOINTS
+# ============================================================
+
+# --- Validation ---
+
 @router.post("/architectures/{architecture_id}/validate")
 def validate_architecture(architecture_id: int, db: Session = Depends(get_db)):
+    """Run deterministic validation rules. AI is NOT involved."""
     record = ArchitectureService.get(db, architecture_id)
     if not record:
         raise HTTPException(status_code=404, detail="Architecture not found")
     architecture = ArchitectureSchema.model_validate(record.architecture_json)
-    return ArchitectureService.validate(architecture)
+    from app.validation import engine as val_engine
+    return val_engine.validate(architecture)
+
+
+@router.get("/architectures/{architecture_id}/validation")
+def get_validation(architecture_id: int, db: Session = Depends(get_db)):
+    """Run deterministic validation and return results (same as POST for simplicity)."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+    from app.validation import engine as val_engine
+    return val_engine.validate(architecture)
+
+
+# --- Cost Estimation ---
+
+@router.get("/architectures/{architecture_id}/cost")
+def estimate_cost(architecture_id: int, db: Session = Depends(get_db)):
+    """Deterministic cost estimate. AI is NOT involved."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+    from app.cost import engine as cost_engine
+    return cost_engine.estimate(architecture)
+
+
+# --- Terraform Generation ---
+
+@router.post("/architectures/{architecture_id}/terraform/generate")
+def generate_terraform(architecture_id: int, db: Session = Depends(get_db)):
+    """Generate Terraform deterministically. AI is NOT involved."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+
+    # Validation must pass (no ERRORs) before Terraform generation
+    from app.validation import engine as val_engine
+    val_result = val_engine.validate(architecture)
+    if not val_result.can_generate_terraform:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Architecture has validation errors. Fix errors before generating Terraform.",
+                "error_count": val_result.error_count,
+                "findings": [f.model_dump() for f in val_result.findings if f.severity.value == "error"],
+            },
+        )
+
+    from app.terraform import generator as tf_gen
+    result = tf_gen.generate(architecture, architecture_id=architecture_id)
+    return result
+
+
+@router.get("/architectures/{architecture_id}/terraform")
+def get_terraform(architecture_id: int, db: Session = Depends(get_db)):
+    """Generate and return Terraform (GET convenience endpoint)."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+    from app.terraform import generator as tf_gen
+    return tf_gen.generate(architecture, architecture_id=architecture_id)
+
+
+# --- AI Endpoints (Ollama — optional) ---
+
+@router.get("/ai/status")
+def ai_status():
+    """Check Ollama availability and selected model. Non-AI features unaffected if unavailable."""
+    from app.ai.service import AIService
+    return AIService.status()
+
+
+@router.post("/architectures/{architecture_id}/ai/analyze")
+def ai_analyze(architecture_id: int, db: Session = Depends(get_db)):
+    """AI analysis of architecture (security, reliability, etc.). Requires Ollama."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+
+    from app.validation import engine as val_engine
+    from app.ai.service import AIService
+    from app.ai.exceptions import AIUnavailableError, AIModelNotFoundError, AIOutputParseError
+
+    val_result = val_engine.validate(architecture)
+    try:
+        return AIService.analyze(architecture, val_result)
+    except AIUnavailableError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIModelNotFoundError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIOutputParseError as e:
+        raise HTTPException(status_code=502, detail={"message": str(e), "ai_parse_error": True})
+
+
+@router.post("/architectures/{architecture_id}/ai/recommendations")
+def ai_recommendations(architecture_id: int, db: Session = Depends(get_db)):
+    """AI recommendations combining validation findings with AI insight. Requires Ollama."""
+    record = ArchitectureService.get(db, architecture_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Architecture not found")
+    architecture = ArchitectureSchema.model_validate(record.architecture_json)
+
+    from app.validation import engine as val_engine
+    from app.ai.service import AIService
+    from app.ai.exceptions import AIUnavailableError, AIModelNotFoundError, AIOutputParseError
+
+    val_result = val_engine.validate(architecture)
+    try:
+        return AIService.recommend(architecture, val_result)
+    except AIUnavailableError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIModelNotFoundError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIOutputParseError as e:
+        raise HTTPException(status_code=502, detail={"message": str(e), "ai_parse_error": True})
+
+
+class AIGenerateRequest:
+    pass
+
+
+from pydantic import BaseModel as _BaseModel
+
+
+class AIGenerateRequest(_BaseModel):
+    prompt: str
+    provider: str = "aws"
+    region: str = "ap-south-1"
+
+
+@router.post("/ai/generate")
+def ai_generate(payload: AIGenerateRequest):
+    """Generate architecture from natural language. Returns PROPOSAL only — user must accept.
+    AI does NOT directly modify the database or any saved architecture.
+    """
+    from app.ai.service import AIService
+    from app.ai.exceptions import AIUnavailableError, AIModelNotFoundError, AIOutputParseError
+
+    try:
+        return AIService.generate_architecture(
+            prompt=payload.prompt,
+            provider=payload.provider,
+            region=payload.region,
+        )
+    except AIUnavailableError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIModelNotFoundError as e:
+        raise HTTPException(status_code=503, detail={"message": str(e), "ai_unavailable": True})
+    except AIOutputParseError as e:
+        raise HTTPException(status_code=502, detail={"message": str(e), "ai_parse_error": True})

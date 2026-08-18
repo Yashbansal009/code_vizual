@@ -1,249 +1,214 @@
-# ☁️ Cloud Vizual — AI-Assisted Visual Cloud Infrastructure Designer
+# AI-Assisted Visual Cloud Infrastructure Designer & Terraform Generator
 
-> **Phase 1 Complete** — Visual Architecture Designer with FastAPI backend, PostgreSQL, and full test coverage.
+**Phase 2** — Visual Designer + Validation + Cost Estimation + Terraform Generation + Local AI
 
----
-
-## 📋 Project Overview
-
-A visual cloud infrastructure design tool for designing, validating, saving, and exporting AWS architectures as provider-neutral JSON — the foundation for Terraform generation and AI analysis in later phases.
-
-| Phase | Status | Description |
-|-------|--------|-------------|
-| **Phase 1** | ✅ Complete | Visual designer, REST API, PostgreSQL, tests |
-| **Phase 2** | 🔜 Upcoming | Local AI (Ollama), Terraform generation, cost estimation |
-| **Phase 3** | 🔜 Upcoming | AWS deployment, CI/CD, monitoring, security scanning |
+A BTech CSE minor project that lets you visually design AWS cloud architectures, validate them deterministically, estimate costs, generate Terraform, and optionally analyze with local AI (Ollama).
 
 ---
 
-## 🚀 Quick Start — Docker (Recommended)
-
-> Starts frontend + backend + PostgreSQL in one command.
-
-**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running.
+## Quick Start
 
 ```bash
-# 1. Clone the repo
-git clone <your-repo-url>
-cd code_vizual-main
-
-# 2. Start all services
 docker compose up
 ```
 
-Then open **http://localhost:5173** in your browser.
+Then open **http://localhost:5173**
 
-| Service | URL |
-|---------|-----|
-| Frontend | http://localhost:5173 |
-| Backend API | http://localhost:8000 |
-| API Docs | http://localhost:8000/docs |
-| PostgreSQL | localhost:5432 |
-
-To stop: `docker compose down`
-To reset the database: `docker compose down -v`
+> First run downloads Docker images and installs dependencies — takes ~2 minutes.
 
 ---
 
-## 🛠️ Local Development (Without Docker)
+## Phase 2 Workflow
 
-### Prerequisites
-
-- Python 3.10+ (tested on 3.13)
-- Node.js 20+
-- PostgreSQL 16+ (or skip DB and use SQLite for local testing only)
-
----
-
-### 1. Backend Setup
-
-```bash
-cd backend
-
-# Install dependencies (no PostgreSQL driver needed for local dev/tests)
-pip install -r requirements-dev.txt
-
-# Set environment variable (use SQLite locally, or point to your PostgreSQL)
-# For SQLite (easiest):
-set DATABASE_URL=sqlite:///./cloudvizual.db       # Windows
-export DATABASE_URL=sqlite:///./cloudvizual.db    # Mac/Linux
-
-# Start the backend
-uvicorn app.main:app --reload --port 8000
+```
+Design Architecture
+      ↓
+Save Architecture
+      ↓
+Validate (deterministic)
+      ↓
+Review Findings
+      ↓
+Estimate Cost (deterministic)
+      ↓
+Generate Terraform (deterministic)
+      ↓
+View / Copy / Export .tf files
+      ↓
+[Optional] AI Analysis with Ollama
+      ↓
+[Optional] Continue to Phase 3
 ```
 
-Backend runs at **http://localhost:8000**
-Swagger docs at **http://localhost:8000/docs**
+---
+
+## Services
+
+| Service | URL | Description |
+|---------|-----|-------------|
+| Frontend | http://localhost:5173 | React visual designer |
+| Backend API | http://localhost:8000 | FastAPI REST API |
+| API Docs | http://localhost:8000/docs | Interactive Swagger UI |
+| Database | localhost:5432 | PostgreSQL (internal) |
 
 ---
 
-### 2. Frontend Setup
+## Phase 2 Features
 
-```bash
-cd frontend
+### Deterministic (no AI required)
+- **Validate** — Runs 5 architecture rules (PUBLIC_DATABASE, PUBLIC_BUCKET, OPEN_SECURITY_GROUP, MISSING_SECURITY_GROUP, MISSING_BACKUP)
+- **Cost Estimate** — Static AWS pricing model, clearly labelled as estimates
+- **Terraform Generate** — Produces `main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`, `versions.tf`
+- **Terraform Export** — View, copy, or download all generated `.tf` files
 
-# Install dependencies
-npm install
-
-# Start the dev server
-npm run dev
-```
-
-Frontend runs at **http://localhost:5173**
-
-> **Note:** If the backend is not running, the frontend will show "Backend Offline" in the status bar but the canvas still works.
+### Optional AI (requires Ollama)
+- **AI Analysis** — Security, reliability, scalability analysis
+- **AI Recommendations** — Prioritized improvement suggestions
+- **Natural Language → Architecture** — Describe an architecture in English; AI proposes it; you review and accept
 
 ---
 
-### 3. PostgreSQL Setup (Production-like local)
+## Optional: Ollama AI Setup
+
+AI features are **optional**. All non-AI features work without Ollama.
+
+1. Install Ollama: https://ollama.com
+2. Pull a model:
+   ```bash
+   ollama pull qwen3:4b    # ~2.5GB, faster
+   # OR
+   ollama pull qwen3:14b   # ~9GB, better quality (preferred)
+   ```
+3. Ollama runs on your host machine; Docker connects to it automatically
+
+**Model auto-selection:** `qwen3:14b` is preferred. Falls back to `qwen3:4b`.
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and customize if needed:
 
 ```bash
-# Copy and configure environment
 cp .env.example .env
-# Edit .env and set your PostgreSQL credentials
+```
 
-# Run Alembic migrations
-cd backend
-alembic upgrade head
+Key variables:
+```env
+DATABASE_URL=postgresql://cloudvizual:cloudvizual@postgres:5432/cloudvizual
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+OLLAMA_MODEL_PREFERENCE=auto
+```
+
+> **Note:** `.env` is not committed. `.env.example` is the configuration reference.
+
+---
+
+## Rebuild After Changes
+
+```bash
+docker compose up --build
 ```
 
 ---
 
-## 🧪 Running Tests
+## Running Tests
 
-### Backend Tests (no PostgreSQL needed — uses SQLite)
+Tests run inside the backend container (SQLite in-memory, no PostgreSQL needed):
+
+```bash
+docker compose exec backend pytest tests/ -v
+```
+
+Or locally if you have Python dependencies:
 
 ```bash
 cd backend
-python -m pytest tests/ -v
-```
-
-Expected output:
-```
-21 passed in ~1.6s
-```
-
-### Frontend Tests
-
-```bash
-cd frontend
-npm run test
-```
-
-Expected output:
-```
-16 passed (2 test files)
+pytest tests/ -v
 ```
 
 ---
 
-## 📁 Project Structure
+## Phase 2 API Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/architectures/{id}/validate` | POST | Deterministic validation |
+| `/api/architectures/{id}/cost` | GET | Cost estimate |
+| `/api/architectures/{id}/terraform/generate` | POST | Generate Terraform |
+| `/api/architectures/{id}/terraform` | GET | Get Terraform (read-only) |
+| `/api/architectures/{id}/export` | GET | Export architecture JSON |
+| `/api/ai/status` | GET | Check Ollama availability |
+| `/api/ai/generate` | POST | Natural language → architecture proposal |
+| `/api/architectures/{id}/ai/analyze` | POST | AI analysis (Ollama) |
+| `/api/architectures/{id}/ai/recommendations` | POST | AI recommendations (Ollama) |
+
+---
+
+## Architecture JSON Format
+
+### Infrastructure-only (Phase 1 compatible)
+```json
+{
+  "version": "1.0",
+  "provider": "aws",
+  "region": "ap-south-1",
+  "resources": [],
+  "connections": []
+}
+```
+
+### With optional application metadata (Phase 2)
+```json
+{
+  "version": "1.0",
+  "provider": "aws",
+  "region": "ap-south-1",
+  "application": {
+    "name": "demo-app",
+    "container_image": "123456789012.dkr.ecr.ap-south-1.amazonaws.com/demo-app:v1"
+  },
+  "resources": [],
+  "connections": []
+}
+```
+
+---
+
+## What Phase 2 Does NOT Do
+
+- ❌ `terraform apply` — no cloud deployment
+- ❌ Automatic AWS resource creation
+- ❌ ECR image building or pushing
+- ❌ Kubernetes deployment
+- ❌ CI/CD
+- ❌ Paid AI APIs (uses local Ollama only)
+- ❌ Mandatory Ollama (AI is optional)
+
+These belong to Phase 3.
+
+---
+
+## Project Structure
 
 ```
-code_vizual-main/
-│
-├── frontend/                    # React + Vite + TypeScript
-│   ├── src/
-│   │   ├── components/          # ResourceNode (canvas node component)
-│   │   ├── services/            # API service classes
-│   │   ├── store/               # Zustand state management
-│   │   └── types/               # TypeScript types
-│   ├── vitest.config.ts         # Frontend test config
-│   └── package.json
-│
-├── backend/                     # FastAPI + SQLAlchemy + Python
+code_vizual/
+├── backend/
 │   ├── app/
-│   │   ├── api/                 # Route handlers
-│   │   │   ├── architecture.py  # Architecture CRUD + export + validate
-│   │   │   ├── projects.py      # Project CRUD
-│   │   │   └── providers.py     # Provider/region/resource info
-│   │   ├── models/              # SQLAlchemy models
-│   │   │   ├── project.py
-│   │   │   └── architecture.py
-│   │   ├── schemas/             # Pydantic validation schemas
-│   │   ├── services/            # Business logic
-│   │   ├── providers/           # AWS provider abstraction
-│   │   └── database/            # SQLAlchemy session
-│   ├── alembic/                 # Database migrations
-│   ├── tests/                   # pytest test suite
-│   ├── requirements.txt         # Production (includes psycopg2)
-│   └── requirements-dev.txt     # Local dev/testing (SQLite, no PostgreSQL driver)
-│
+│   │   ├── api/          # FastAPI routes
+│   │   ├── ai/           # Ollama AI integration
+│   │   ├── cost/         # Cost estimation engine
+│   │   ├── models/       # SQLAlchemy models
+│   │   ├── providers/    # AWS provider definitions
+│   │   ├── schemas/      # Pydantic schemas
+│   │   ├── services/     # Business logic
+│   │   ├── terraform/    # Terraform generator
+│   │   └── validation/   # Deterministic validation rules
+│   ├── tests/            # pytest tests
+│   └── requirements.txt
+├── frontend/
+│   └── src/              # React + TypeScript
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
 ```
-
----
-
-## 🔌 API Endpoints
-
-### Projects
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/projects` | Create a project |
-| `GET` | `/api/projects` | List all projects |
-| `GET` | `/api/projects/{id}` | Get a project |
-| `DELETE` | `/api/projects/{id}` | Delete a project |
-
-### Architectures
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/projects/{id}/architectures` | Create architecture |
-| `GET` | `/api/projects/{id}/architectures` | List architectures |
-| `GET` | `/api/architectures/{id}` | Get architecture |
-| `PUT` | `/api/architectures/{id}` | Update architecture |
-| `DELETE` | `/api/architectures/{id}` | Delete architecture |
-| `GET` | `/api/architectures/{id}/export` | Export architecture JSON |
-| `POST` | `/api/architectures/{id}/validate` | Validate architecture |
-
-### Providers
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/providers` | List cloud providers |
-| `GET` | `/api/providers/{provider}/regions` | Get regions |
-| `GET` | `/api/providers/{provider}/resources` | Get resource types |
-
-### Health
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/health` | Backend health check |
-
----
-
-## 🧱 Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Frontend | React 18, TypeScript, Vite, React Flow, Zustand |
-| Backend | Python, FastAPI, Pydantic v2 |
-| Database | PostgreSQL (production), SQLite (local/tests) |
-| ORM | SQLAlchemy 2.0 |
-| Migrations | Alembic |
-| Testing | pytest + httpx (backend), Vitest + Testing Library (frontend) |
-| Container | Docker, Docker Compose |
-
----
-
-## ⚙️ Environment Variables
-
-Copy `.env.example` to `.env` and configure:
-
-```env
-# PostgreSQL (Docker default)
-DATABASE_URL=postgresql://cloudvizual:cloudvizual@postgres:5432/cloudvizual
-
-# Local SQLite (for local dev without PostgreSQL)
-# DATABASE_URL=sqlite:///./cloudvizual.db
-```
-
----
-
-## 🐛 Troubleshooting
-
-| Problem | Solution |
-|---------|----------|
-| `psycopg2-binary` fails on Python 3.13 | Use `requirements-dev.txt` for local dev (SQLite). Docker uses Python 3.12 which works fine. |
-| Frontend shows "Backend Offline" | Start backend with `uvicorn app.main:app --reload --port 8000` |
-| Port 5432 already in use | Stop local PostgreSQL: `net stop postgresql` (Windows) |
-| Docker can't find `.env` | Make sure `.env` file exists in project root (copy from `.env.example`) |

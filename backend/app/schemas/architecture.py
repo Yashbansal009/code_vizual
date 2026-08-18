@@ -27,10 +27,18 @@ class ConnectionSchema(BaseModel):
         populate_by_name = True
 
 
+class ApplicationMetadata(BaseModel):
+    """Optional Phase 2 extension — application container image metadata."""
+    name: str
+    container_image: Optional[str] = None  # e.g. 123456789012.dkr.ecr.ap-south-1.amazonaws.com/demo:v1
+
+
 class ArchitectureSchema(BaseModel):
     version: str = "1.0"
     provider: str = "aws"
     region: str = "ap-south-1"
+    # Phase 2 extension: optional application metadata (backward-compatible)
+    application: Optional[ApplicationMetadata] = None
     resources: List[ResourceSchema] = Field(default_factory=list)
     connections: List[ConnectionSchema] = Field(default_factory=list)
 
