@@ -128,6 +128,91 @@ export class ArchitectureService {
     }
     return response.json();
   }
+
+  // --- Phase 3 Deployment methods ---
+
+  static async createDeployment(architectureId: number, payload: any) {
+    const response = await fetch(`${API_BASE}/architectures/${architectureId}/deployments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error('Failed to create deployment');
+    return response.json();
+  }
+
+  static async getDeployment(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}`);
+    if (!response.ok) throw new Error('Failed to get deployment');
+    return response.json();
+  }
+
+  static async generateTerraformForDeployment(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/generate-terraform`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Failed to generate terraform' }));
+      return { ok: false, error: err?.error || err?.detail || 'Failed to generate terraform' };
+    }
+    return { ok: true, ...response.json() };
+  }
+
+  static async runSecurityScan(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/security-scan`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Security scan failed' }));
+      return { ok: false, error: err?.error || err?.detail || 'Security scan failed' };
+    }
+    return { ok: true, ...response.json() };
+  }
+
+  static async getSecurityScanResults(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/security-scan-results`);
+    if (!response.ok) throw new Error('Failed to get security scan results');
+    return response.json();
+  }
+
+  static async runTerraformPlan(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/plan`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Terraform plan failed' }));
+      return { ok: false, error: err?.error || err?.detail || 'Terraform plan failed' };
+    }
+    return { ok: true, ...response.json() };
+  }
+
+  static async getTerraformPlanResults(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/plan`);
+    if (!response.ok) throw new Error('Failed to get plan results');
+    return response.json();
+  }
+
+  static async approveDeployment(deploymentId: number, payload: any) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Approval failed' }));
+      return { ok: false, error: err?.error || err?.detail || 'Approval failed' };
+    }
+    return { ok: true, ...response.json() };
+  }
+
+  static async applyDeployment(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/apply`, { method: 'POST' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Apply failed' }));
+      return { ok: false, error: err?.error || err?.detail || 'Apply failed' };
+    }
+    return { ok: true, ...response.json() };
+  }
+
+  static async getDeploymentOutputs(deploymentId: number) {
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/outputs`);
+    if (!response.ok) throw new Error('Failed to get deployment outputs');
+    return response.json();
+  }
 }
 
 export class AIService {

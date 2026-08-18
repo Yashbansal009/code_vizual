@@ -142,3 +142,41 @@ export interface AIStatusResponse {
   models_found: string[];
   message: string;
 }
+
+// ============================================================
+// Phase 3 Types - Deployment
+// ============================================================
+
+export interface Deployment {
+  id: number;
+  architecture_id: number;
+  mode: 'generate_only' | 'deploy';
+  status: 'queued' | 'running' | 'security_scan' | 'plan_ready' | 'awaiting_approval' | 'applying' | 'completed' | 'failed' | 'cancelled';
+  application_name?: string;
+  container_image?: string;
+  approval_status: 'pending' | 'approved' | 'rejected';
+  plan_summary?: { to_create: number; to_modify: number; to_destroy: number };
+  apply_status?: string;
+  error_message?: string;
+  terraform_outputs?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TerraformGeneration {
+  id: number;
+  architecture_id: number;
+  terraform_files: Record<string, string>;
+  fmt_valid: boolean;
+  validate_valid: boolean;
+  checkov_passed?: boolean;
+  checkov_findings: CheckovFinding[];
+  created_at: string;
+}
+
+export interface CheckovFinding {
+  check_id: string;
+  severity: string;
+  resource: string;
+  message: string;
+}

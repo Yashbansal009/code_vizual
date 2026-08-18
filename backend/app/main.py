@@ -6,10 +6,12 @@ from app.database.session import engine, Base
 from app.api.architecture import router as architecture_router
 from app.api.projects import router as projects_router
 from app.api.providers import router as providers_router
+from app.api.deployments import router as deployments_router
 
 # Import models so Base knows about them before create_all
 import app.models.project  # noqa: F401
 import app.models.architecture  # noqa: F401
+import app.models.deployment  # noqa: F401
 
 
 @asynccontextmanager
@@ -66,4 +68,5 @@ def health():
 app.include_router(architecture_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(providers_router, prefix="/api")
+app.include_router(deployments_router, prefix="/api")
 
