@@ -1,7 +1,7 @@
 """Phase 3 Deployment API routes."""
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Header
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 from app.database.session import get_db
 from app.services.deployment_service import (
@@ -250,7 +250,14 @@ def get_security_scan_results(deployment_id: int, db: Session = Depends(get_db))
 # ============================================================
 
 @router.post("/deployments/{deployment_id}/plan")
-def run_plan(deployment_id: int, db: Session = Depends(get_db)):
+def run_plan(
+    deployment_id: int,
+    db: Session = Depends(get_db),
+    x_aws_access_key_id: Optional[str] = Header(None),
+    x_aws_secret_access_key: Optional[str] = Header(None),
+    x_aws_region: Optional[str] = Header(None),
+    x_aws_session_token: Optional[str] = Header(None),
+):
     """Run terraform plan.
     
     This is an async operation. Returns task ID to poll for results.
@@ -276,8 +283,13 @@ def run_plan(deployment_id: int, db: Session = Depends(get_db)):
     if not terraform_gen.validate_valid:
         raise HTTPException(status_code=422, detail="Terraform validation failed. Cannot run plan.")
 
-    # Get AWS credentials from environment
-    aws_env = _get_aws_credentials()
+    # Get AWS credentials (request headers first, then server environment fallback)
+    aws_env = _get_aws_credentials(
+        x_aws_access_key_id=x_aws_access_key_id,
+        x_aws_secret_access_key=x_aws_secret_access_key,
+        x_aws_region=x_aws_region,
+        x_aws_session_token=x_aws_session_token,
+    )
 
     # Trigger async plan
     task = run_terraform_plan.delay(deployment_id, aws_env=aws_env)
@@ -353,7 +365,14 @@ def reject_deployment(
 # ============================================================
 
 @router.post("/deployments/{deployment_id}/apply")
-def apply_deployment(deployment_id: int, db: Session = Depends(get_db)):
+def apply_deployment(
+    deployment_id: int,
+    db: Session = Depends(get_db),
+    x_aws_access_key_id: Optional[str] = Header(None),
+    x_aws_secret_access_key: Optional[str] = Header(None),
+    x_aws_region: Optional[str] = Header(None),
+    x_aws_session_token: Optional[str] = Header(None),
+):
     """Run terraform apply.
     
     CRITICAL: This must only be called after:
@@ -381,12 +400,17 @@ def apply_deployment(deployment_id: int, db: Session = Depends(get_db)):
             detail=f"Cannot apply from status: {deployment.status.value}"
         )
 
-    # Get AWS credentials
-    aws_env = _get_aws_credentials()
+    # Get AWS credentials (request headers first, then server environment fallback)
+    aws_env = _get_aws_credentials(
+        x_aws_access_key_id=x_aws_access_key_id,
+        x_aws_secret_access_key=x_aws_secret_access_key,
+        x_aws_region=x_aws_region,
+        x_aws_session_token=x_aws_session_token,
+    )
     if not aws_env:
         raise HTTPException(
             status_code=400,
-            detail="AWS credentials not configured. Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION in environment."
+            detail="AWS credentials not configured. Please provide AWS Access Key & Secret Key or set AWS_ACCESS_KEY_ID in server environment."
         )
 
     # Trigger async apply
@@ -442,13 +466,32 @@ def cancel_deployment(deployment_id: int, db: Session = Depends(get_db)):
 # Helpers
 # ============================================================
 
-def _get_aws_credentials() -> Optional[Dict[str, str]]:
-    """Extract AWS credentials from environment variables.
+def _get_aws_credentials(
+    x_aws_access_key_id: Optional[str] = None,
+    x_aws_secret_access_key: Optional[str] = None,
+    x_aws_region: Optional[str] = None,
+    x_aws_session_token: Optional[str] = None,
+) -> Optional[Dict[str, str]]:
+    """Extract AWS credentials with priority:
+    1. User-supplied request headers (BYOC for per-user safety)
+    2. Server environment variables (fallback for local showcase / demo)
     
     Returns:
-        Dict with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION
+        Dict with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION, (AWS_SESSION_TOKEN)
         or None if not configured
     """
+    # 1. Check user request headers
+    if x_aws_access_key_id and x_aws_secret_access_key:
+        creds = {
+            "AWS_ACCESS_KEY_ID": x_aws_access_key_id.strip(),
+            "AWS_SECRET_ACCESS_KEY": x_aws_secret_access_key.strip(),
+            "AWS_DEFAULT_REGION": (x_aws_region or os.getenv("AWS_DEFAULT_REGION", "ap-south-1")).strip(),
+        }
+        if x_aws_session_token:
+            creds["AWS_SESSION_TOKEN"] = x_aws_session_token.strip()
+        return creds
+
+    # 2. Showcase / Demo fallback from server environment
     access_key = os.getenv("AWS_ACCESS_KEY_ID")
     secret_key = os.getenv("AWS_SECRET_ACCESS_KEY")
     region = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")

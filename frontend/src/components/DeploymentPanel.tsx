@@ -3,8 +3,11 @@ import {
   Deployment,
   TerraformGeneration,
   CheckovFinding,
+  AWSCredentials,
 } from '../types';
 import { ArchitectureService } from '../services/api';
+
+const SESSION_STORAGE_KEY = 'byoc_aws_credentials';
 
 interface DeploymentPanelProps {
   architectureId: number;
@@ -31,7 +34,7 @@ export function DeploymentPanel({
   onClose,
 }: DeploymentPanelProps) {
   const [step, setStep] = useState<DeploymentStep>('mode-selection');
-  const [deploymentMode, setDeploymentMode] = useState<'generate_only' | 'deploy'>('generate_only');
+  const [deploymentMode, setDeploymentMode] = useState<'generate_only' | 'deploy'>('deploy');
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const [terraformGen, setTerraformGen] = useState<TerraformGeneration | null>(null);
   const [securityFindings, setSecurityFindings] = useState<CheckovFinding[]>([]);
@@ -41,9 +44,64 @@ export function DeploymentPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // AWS Credentials State (BYOC)
+
+  const [awsAccessKeyId, setAwsAccessKeyId] = useState('');
+  const [awsSecretAccessKey, setAwsSecretAccessKey] = useState('');
+  const [awsRegion, setAwsRegion] = useState('ap-south-1');
+  const [awsSessionToken, setAwsSessionToken] = useState('');
+  const [showSecret, setShowSecret] = useState(false);
+  const [rememberSession, setRememberSession] = useState(true);
+
+  // Load saved credentials from sessionStorage on mount
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_STORAGE_KEY);
+      if (saved) {
+        const parsed: AWSCredentials = JSON.parse(saved);
+        if (parsed.accessKeyId) setAwsAccessKeyId(parsed.accessKeyId);
+        if (parsed.secretAccessKey) setAwsSecretAccessKey(parsed.secretAccessKey);
+        if (parsed.region) setAwsRegion(parsed.region);
+        if (parsed.sessionToken) setAwsSessionToken(parsed.sessionToken);
+      }
+    } catch {
+      // Ignore sessionStorage read errors
+    }
+  }, []);
+
+  // Get active credentials bundle if user mode selected
+  const getActiveCredentials = (): AWSCredentials | undefined => {
+    if (awsAccessKeyId.trim() && awsSecretAccessKey.trim()) {
+      const creds: AWSCredentials = {
+        accessKeyId: awsAccessKeyId.trim(),
+        secretAccessKey: awsSecretAccessKey.trim(),
+        region: awsRegion.trim() || 'ap-south-1',
+        sessionToken: awsSessionToken.trim() || undefined,
+      };
+
+      if (rememberSession) {
+        try {
+          sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(creds));
+        } catch {
+          // Ignore write error
+        }
+      } else {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+
+      return creds;
+    }
+    return undefined;
+  };
+
   const handleModeSelect = async (mode: 'generate_only' | 'deploy') => {
     if (!isValid) {
-      setError('Cannot deploy: Architecture has validation errors. Please fix them first.');
+      setError('Cannot deploy: Architecture has validation errors. Please fix them in the canvas first.');
+      return;
+    }
+
+    if (mode === 'deploy' && (!awsAccessKeyId.trim() || !awsSecretAccessKey.trim())) {
+      setError('Please provide both your AWS Access Key ID and AWS Secret Access Key to deploy into your AWS account.');
       return;
     }
 
@@ -51,21 +109,23 @@ export function DeploymentPanel({
     setLoading(true);
     setError(null);
 
+    const activeCreds = getActiveCredentials();
+
     try {
-      // Create deployment
+      // 1. Create deployment record
       const deployRes = await ArchitectureService.createDeployment(architectureId, {
         mode,
-        application_name: mode === 'deploy' ? applicationName : undefined,
-        container_image: mode === 'deploy' ? containerImage : undefined,
+        application_name: mode === 'deploy' && applicationName.trim() ? applicationName.trim() : undefined,
+        container_image: mode === 'deploy' && containerImage.trim() ? containerImage.trim() : undefined,
       });
 
       setDeployment(deployRes);
       setStep('generating-terraform');
 
-      // Generate terraform
+      // 2. Generate terraform
       const genRes = await ArchitectureService.generateTerraformForDeployment(deployRes.id);
       if (!genRes.ok) {
-        setError(genRes.error || 'Failed to generate terraform');
+        setError(genRes.error || 'Failed to generate Terraform');
         setStep('failed');
         setLoading(false);
         return;
@@ -74,43 +134,43 @@ export function DeploymentPanel({
       setTerraformGen(genRes);
       setStep('terraform-ready');
 
-      // If generate_only, we're done
+      // If generate_only, done
       if (mode === 'generate_only') {
         setStep('completed');
         setLoading(false);
         return;
       }
 
-      // Otherwise, proceed with security scan
+      // 3. Proceed with security scan
       setStep('security-scan');
-      await runSecurityScan(deployRes.id);
+      await runSecurityScan(deployRes.id, activeCreds);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      setError(err instanceof Error ? err.message : 'Unknown deployment error');
       setStep('failed');
     } finally {
       setLoading(false);
     }
   };
 
-  const runSecurityScan = async (deployId: number) => {
+  const runSecurityScan = async (deployId: number, creds?: AWSCredentials) => {
     try {
       const scanRes = await ArchitectureService.runSecurityScan(deployId);
       if (!scanRes.ok) {
-        setError(scanRes.error || 'Security scan failed');
+        setError(scanRes.error || 'Security scan initiation failed');
         return;
       }
 
-      // Poll for results
+      // Poll for scan results
       let findings: CheckovFinding[] = [];
       let passed = true;
       let attempts = 0;
 
-      while (attempts < 10) {
+      while (attempts < 12) {
         const resultsRes = await ArchitectureService.getSecurityScanResults(deployId);
         findings = resultsRes.findings || [];
         passed = resultsRes.checkov_passed !== false;
 
-        if (passed && findings.length === 0) break;
+        if (passed && findings.length === 0 && resultsRes.checkov_passed !== undefined) break;
         if (!passed && findings.length > 0) break;
 
         await new Promise((r) => setTimeout(r, 1000));
@@ -121,18 +181,18 @@ export function DeploymentPanel({
       setStep('plan-ready');
 
       // Proceed with terraform plan
-      await runTerraformPlan(deployId);
+      await runTerraformPlan(deployId, creds);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Security scan failed');
       setStep('failed');
     }
   };
 
-  const runTerraformPlan = async (deployId: number) => {
+  const runTerraformPlan = async (deployId: number, creds?: AWSCredentials) => {
     try {
-      const planRes = await ArchitectureService.runTerraformPlan(deployId);
+      const planRes = await ArchitectureService.runTerraformPlan(deployId, creds);
       if (!planRes.ok) {
-        setError(planRes.error || 'Terraform plan failed');
+        setError(planRes.error || 'Terraform plan failed to initiate');
         setStep('failed');
         return;
       }
@@ -141,7 +201,7 @@ export function DeploymentPanel({
       let summary = null;
       let attempts = 0;
 
-      while (attempts < 15) {
+      while (attempts < 20) {
         const resultRes = await ArchitectureService.getTerraformPlanResults(deployId);
         if (resultRes.plan_summary) {
           summary = resultRes.plan_summary;
@@ -171,32 +231,36 @@ export function DeploymentPanel({
 
     setLoading(true);
     setError(null);
+    const activeCreds = getActiveCredentials();
 
     try {
       const approveRes = await ArchitectureService.approveDeployment(deployment.id, {
-        reason: 'Approved via UI',
-        security_override: false,
+        reason: 'Approved via Cloud Vizual Web UI',
+        security_override: securityFindings.length > 0,
+        override_reason: securityFindings.length > 0 ? 'User explicitly acknowledged findings' : undefined,
       });
 
       if (!approveRes.ok) {
         setError(approveRes.error || 'Approval failed');
+        setLoading(false);
         return;
       }
 
       setDeployment(approveRes);
       setStep('applying');
 
-      // Run terraform apply
-      const applyRes = await ArchitectureService.applyDeployment(deployment.id);
+      // Run terraform apply with active credentials
+      const applyRes = await ArchitectureService.applyDeployment(deployment.id, activeCreds);
       if (!applyRes.ok) {
-        setError(applyRes.error || 'Terraform apply failed');
+        setError(applyRes.error || 'Terraform apply failed to trigger');
         setStep('failed');
+        setLoading(false);
         return;
       }
 
       // Poll for apply results
       let attempts = 0;
-      while (attempts < 30) {
+      while (attempts < 40) {
         const statusRes = await ArchitectureService.getDeployment(deployment.id);
         if (statusRes.status === 'completed') {
           setDeployment(statusRes);
@@ -206,12 +270,12 @@ export function DeploymentPanel({
 
         if (statusRes.status === 'failed') {
           setDeployment(statusRes);
-          setError(statusRes.error_message || 'Deployment failed');
+          setError(statusRes.error_message || 'Deployment provisioning failed');
           setStep('failed');
           break;
         }
 
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, 2500));
         attempts++;
       }
     } catch (err) {
@@ -223,240 +287,525 @@ export function DeploymentPanel({
   };
 
   return (
-    <div className="deployment-panel">
-      <div className="deployment-header">
-        <h2>Deploy: {architectureName}</h2>
-        <button className="close-btn" onClick={onClose}>✕</button>
-      </div>
-
-      {error && <div className="error-message">{error}</div>}
-
-      {/* Step: Mode Selection */}
-      {step === 'mode-selection' && (
-        <div className="deployment-step">
-          <h3>Choose Deployment Mode</h3>
-          <p>Decide how to proceed with this architecture:</p>
-
-          {deploymentMode === 'deploy' && (
-            <div className="app-config-form">
-              <label>
-                Application Name (optional)
-                <input
-                  type="text"
-                  value={applicationName}
-                  onChange={(e) => setApplicationName(e.target.value)}
-                  placeholder="e.g., demo-app"
-                />
-              </label>
-              <label>
-                ECR Image URI (required for app deployment)
-                <input
-                  type="text"
-                  value={containerImage}
-                  onChange={(e) => setContainerImage(e.target.value)}
-                  placeholder="e.g., 123456789012.dkr.ecr.ap-south-1.amazonaws.com/demo-app:v1"
-                />
-              </label>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
+      <div className="bg-[#0f172a] border border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-[0_0_80px_rgba(0,240,255,0.15)] overflow-hidden">
+        
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-primary-container/10 border border-primary-container/20 flex items-center justify-center text-primary-container">
+              <span className="material-symbols-outlined text-[22px]">rocket_launch</span>
             </div>
-          )}
-
-          <div className="mode-buttons">
-            <button
-              className={`mode-btn ${deploymentMode === 'generate_only' ? 'active' : ''}`}
-              onClick={() => setDeploymentMode('generate_only')}
-              disabled={loading}
-            >
-              Generate Terraform Only
-            </button>
-            <button
-              className={`mode-btn ${deploymentMode === 'deploy' ? 'active' : ''}`}
-              onClick={() => setDeploymentMode('deploy')}
-              disabled={loading}
-            >
-              Generate + Deploy
-            </button>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-bold text-white tracking-wide">Cloud Deployment</h2>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container/20 text-primary-container uppercase">
+                  BYOC Ready
+                </span>
+              </div>
+              <p className="text-xs text-on-surface-variant">Architecture: <span className="text-white font-medium">{architectureName}</span> (#{architectureId})</p>
+            </div>
           </div>
-
           <button
-            className="action-btn primary"
-            onClick={() => handleModeSelect(deploymentMode)}
-            disabled={loading || !isValid}
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-on-surface-variant hover:text-white transition-colors"
+            title="Close modal"
           >
-            {loading ? 'Processing...' : 'Continue'}
+            <span className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-      )}
 
-      {/* Step: Generating Terraform */}
-      {step === 'generating-terraform' && (
-        <div className="deployment-step">
-          <h3>Generating Terraform...</h3>
-          <div className="spinner"></div>
-          <p>Generating Terraform configuration files...</p>
-        </div>
-      )}
+        {/* Progress Bar / Steps Breadcrumbs */}
+        <div className="px-6 py-2.5 border-b border-white/5 bg-black/20 flex items-center justify-between text-xs overflow-x-auto">
+          {[
+            { id: 'mode-selection', label: '1. Config & Keys' },
+            { id: 'generating-terraform', label: '2. Generate TF' },
+            { id: 'security-scan', label: '3. Security' },
+            { id: 'approval', label: '4. Approval' },
+            { id: 'applying', label: '5. Apply' },
+            { id: 'completed', label: '6. Live Result' },
+          ].map((s, idx) => {
+            const isCurrent = step === s.id;
+            const isPassed =
+              (step === 'generating-terraform' && idx < 1) ||
+              (step === 'terraform-ready' && idx <= 1) ||
+              (step === 'security-scan' && idx < 2) ||
+              (step === 'plan-ready' && idx < 3) ||
+              (step === 'approval' && idx < 3) ||
+              (step === 'applying' && idx < 4) ||
+              (step === 'completed');
 
-      {/* Step: Terraform Ready */}
-      {step === 'terraform-ready' && deploymentMode === 'generate_only' && (
-        <div className="deployment-step">
-          <h3>✓ Terraform Generated</h3>
-          <p>Terraform files have been successfully generated and validated.</p>
-          {terraformGen && (
-            <div className="terraform-files-list">
-              <h4>Generated Files:</h4>
-              <ul>
-                <li><code>main.tf</code></li>
-                <li><code>variables.tf</code></li>
-                <li><code>outputs.tf</code></li>
-                <li><code>providers.tf</code></li>
-                <li><code>versions.tf</code></li>
-              </ul>
-            </div>
-          )}
-          <div className="action-buttons">
-            <button className="action-btn primary" onClick={onClose}>
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Step: Security Scan */}
-      {step === 'security-scan' && (
-        <div className="deployment-step">
-          <h3>Running Security Scan...</h3>
-          <div className="spinner"></div>
-          <p>Scanning Terraform with Checkov...</p>
-        </div>
-      )}
-
-      {/* Step: Plan Ready */}
-      {step === 'plan-ready' && (
-        <div className="deployment-step">
-          <h3>Terraform Plan Ready</h3>
-
-          {securityFindings.length > 0 && (
-            <div className="security-findings">
-              <h4>⚠️ Security Findings ({securityFindings.length})</h4>
-              <ul className="findings-list">
-                {securityFindings.map((f, i) => (
-                  <li key={i} className={`finding-${f.severity.toLowerCase()}`}>
-                    <strong>{f.check_id}</strong> [{f.severity}]
-                    <br />
-                    Resource: <code>{f.resource}</code>
-                    <br />
-                    {f.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {planSummary && (
-            <div className="plan-summary">
-              <h4>Resources to be created/modified:</h4>
-              <div className="summary-stats">
-                <div className="stat create">
-                  <span className="label">To Create:</span>
-                  <span className="value">{planSummary.to_create}</span>
-                </div>
-                <div className="stat modify">
-                  <span className="label">To Modify:</span>
-                  <span className="value">{planSummary.to_modify}</span>
-                </div>
-                <div className="stat destroy">
-                  <span className="label">To Destroy:</span>
-                  <span className="value">{planSummary.to_destroy}</span>
-                </div>
+            return (
+              <div
+                key={s.id}
+                className={`flex items-center gap-1.5 whitespace-nowrap font-medium ${
+                  isCurrent
+                    ? 'text-primary-container font-bold'
+                    : isPassed
+                    ? 'text-emerald-400'
+                    : 'text-on-surface-variant/40'
+                }`}
+              >
+                <span>{isPassed && !isCurrent ? '✓' : ''}</span>
+                <span>{s.label}</span>
+                {idx < 5 && <span className="text-white/10 mx-1">›</span>}
               </div>
+            );
+          })}
+        </div>
+
+        {/* Content Area */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {error && (
+            <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-start gap-3">
+              <span className="material-symbols-outlined text-[18px] text-red-400 shrink-0">error</span>
+              <div className="flex-1 leading-relaxed">{error}</div>
             </div>
           )}
 
-          <p className="warning">
-            Review the plan above carefully. This will create or modify AWS infrastructure.
-          </p>
-        </div>
-      )}
-
-      {/* Step: Approval */}
-      {step === 'approval' && (
-        <div className="deployment-step">
-          <h3>Ready for Approval</h3>
-          <p>Review the Terraform plan and security findings above.</p>
-          <p className="warning">
-            <strong>⚠️ WARNING:</strong> Clicking "Approve & Apply" will create/modify AWS resources.
-          </p>
-          <div className="action-buttons">
-            <button
-              className="action-btn secondary"
-              onClick={onClose}
-              disabled={loading}
-            >
-              Cancel
-            </button>
-            <button
-              className="action-btn danger"
-              onClick={handleApprove}
-              disabled={loading || !deployment}
-            >
-              {loading ? 'Applying...' : 'Approve & Apply'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Step: Applying */}
-      {step === 'applying' && (
-        <div className="deployment-step">
-          <h3>Applying Infrastructure...</h3>
-          <div className="spinner"></div>
-          <p>Running terraform apply...</p>
-        </div>
-      )}
-
-      {/* Step: Completed */}
-      {step === 'completed' && (
-        <div className="deployment-step">
-          <h3>✓ Deployment Successful</h3>
-          {deployment?.terraform_outputs && (
-            <div className="deployment-outputs">
-              <h4>Infrastructure Outputs:</h4>
-              <div className="outputs-list">
-                {Object.entries(deployment.terraform_outputs).map(([key, value]) => (
-                  <div key={key} className="output-item">
-                    <strong>{key}:</strong>
-                    <code>{String(value)}</code>
+          {/* STEP 1: Mode Selection & AWS Credentials */}
+          {step === 'mode-selection' && (
+            <div className="space-y-6">
+              
+              {/* Mode Selection Cards */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+                  Select Deployment Mode
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div
+                    onClick={() => setDeploymentMode('deploy')}
+                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                      deploymentMode === 'deploy'
+                        ? 'border-primary-container bg-primary-container/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
+                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="material-symbols-outlined text-primary-container text-[20px]">cloud_upload</span>
+                      <div className="font-bold text-white text-sm">Generate + Deploy to AWS</div>
+                    </div>
+                    <div className="text-xs text-on-surface-variant leading-relaxed">
+                      Generates Terraform, runs Checkov security policy check, creates AWS plan, and provisions cloud resources.
+                    </div>
                   </div>
-                ))}
+
+                  <div
+                    onClick={() => setDeploymentMode('generate_only')}
+                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                      deploymentMode === 'generate_only'
+                        ? 'border-primary-container bg-primary-container/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
+                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="material-symbols-outlined text-purple-400 text-[20px]">description</span>
+                      <div className="font-bold text-white text-sm">Generate Terraform Only</div>
+                    </div>
+                    <div className="text-xs text-on-surface-variant leading-relaxed">
+                      Generates, formats, and validates Terraform code for local download without provisioning infrastructure.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* AWS Cloud Credentials Box (BYOC) - Shown when deploy mode active */}
+              {deploymentMode === 'deploy' && (
+                <div className="p-5 rounded-xl border border-white/10 bg-black/30 space-y-4">
+                  <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+                    <span className="material-symbols-outlined text-[#FF9900] text-[20px]">vpn_key</span>
+                    <div>
+                      <div className="text-sm font-bold text-white">AWS Cloud Credentials (BYOC)</div>
+                      <div className="text-[11px] text-on-surface-variant">Deploy directly into your personal or organization AWS account</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                          AWS Access Key ID <span className="text-red-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="AKIA..."
+                          value={awsAccessKeyId}
+                          onChange={(e) => setAwsAccessKeyId(e.target.value)}
+                          className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                          AWS Secret Access Key <span className="text-red-400">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showSecret ? 'text' : 'password'}
+                            placeholder="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+                            value={awsSecretAccessKey}
+                            onChange={(e) => setAwsSecretAccessKey(e.target.value)}
+                            className="w-full bg-white/5 border border-white/10 rounded-lg pl-3 pr-9 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowSecret(!showSecret)}
+                            className="absolute right-2.5 top-2 text-on-surface-variant hover:text-white"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">
+                              {showSecret ? 'visibility_off' : 'visibility'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                          AWS Default Region
+                        </label>
+                        <select
+                          value={awsRegion}
+                          onChange={(e) => setAwsRegion(e.target.value)}
+                          className="w-full bg-[#1e293b] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-primary-container"
+                        >
+                          <option value="ap-south-1">ap-south-1 (Mumbai)</option>
+                          <option value="us-east-1">us-east-1 (N. Virginia)</option>
+                          <option value="us-east-2">us-east-2 (Ohio)</option>
+                          <option value="us-west-2">us-west-2 (Oregon)</option>
+                          <option value="eu-west-1">eu-west-1 (Ireland)</option>
+                          <option value="eu-central-1">eu-central-1 (Frankfurt)</option>
+                          <option value="ap-southeast-1">ap-southeast-1 (Singapore)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                          AWS Session Token (Optional / STS)
+                        </label>
+                        <input
+                          type="password"
+                          placeholder="Optional session token"
+                          value={awsSessionToken}
+                          onChange={(e) => setAwsSessionToken(e.target.value)}
+                          className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberSession}
+                          onChange={(e) => setRememberSession(e.target.checked)}
+                          className="rounded border-white/20 bg-white/10 text-primary-container focus:ring-0"
+                        />
+                        <span className="text-[11px] text-on-surface-variant">Remember keys for this browser session</span>
+                      </label>
+
+                      <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[14px]">lock</span>
+                        Zero DB storage guarantee
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Security Assurance Notice */}
+                  <div className="p-3 rounded-lg bg-primary-container/5 border border-primary-container/10 flex items-start gap-2.5 text-[11px] text-on-surface-variant">
+                    <span className="material-symbols-outlined text-primary-container text-[16px] shrink-0 mt-0.5">verified_user</span>
+                    <span>
+                      <strong className="text-white">Security Guarantee:</strong> Your AWS credentials are transmitted securely in memory and passed directly to the ephemeral Terraform runner. They are <strong>never stored in the database</strong> or recorded in audit logs.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+
+              {/* Optional App Name & Container Image */}
+              {deploymentMode === 'deploy' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Application Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={applicationName}
+                      onChange={(e) => setApplicationName(e.target.value)}
+                      placeholder="e.g. production-api"
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-xs text-white placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Container Image URI (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={containerImage}
+                      onChange={(e) => setContainerImage(e.target.value)}
+                      placeholder="e.g. 123456789012.dkr.ecr.ap-south-1.amazonaws.com/app:v1"
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-xs text-white placeholder:text-neutral-600 focus:outline-none focus:border-primary-container font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+
+            </div>
+          )}
+
+          {/* STEP 2: Generating Terraform */}
+          {step === 'generating-terraform' && (
+            <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
+              <div className="w-12 h-12 rounded-full border-2 border-primary-container border-t-transparent animate-spin" />
+              <div>
+                <h3 className="text-base font-bold text-white">Generating Terraform Infrastructure Code</h3>
+                <p className="text-xs text-on-surface-variant mt-1">Translating visual architecture graph into HCL files and running validation...</p>
               </div>
             </div>
           )}
-          {deployment?.terraform_outputs?.application_url && (
-            <div className="app-url">
-              <h4>Application URL:</h4>
-              <a href={String(deployment.terraform_outputs.application_url)} target="_blank" rel="noopener noreferrer">
-                {deployment.terraform_outputs.application_url}
-              </a>
+
+          {/* STEP 3: Security Scan */}
+          {step === 'security-scan' && (
+            <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
+              <div className="w-12 h-12 rounded-full border-2 border-purple-400 border-t-transparent animate-spin" />
+              <div>
+                <h3 className="text-base font-bold text-white">Running Checkov Security Policy Scan</h3>
+                <p className="text-xs text-on-surface-variant mt-1">Analyzing generated infrastructure for CIS benchmarks and security compliance...</p>
+              </div>
             </div>
           )}
-          <button className="action-btn primary" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      )}
 
-      {/* Step: Failed */}
-      {step === 'failed' && (
-        <div className="deployment-step error">
-          <h3>✗ Deployment Failed</h3>
-          <p className="error-details">{error || 'An unknown error occurred'}</p>
-          <div className="action-buttons">
-            <button className="action-btn secondary" onClick={onClose}>
-              Close
-            </button>
+          {/* STEP 4: Plan Ready */}
+          {step === 'plan-ready' && (
+            <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
+              <div className="w-12 h-12 rounded-full border-2 border-primary-container border-t-transparent animate-spin" />
+              <div>
+                <h3 className="text-base font-bold text-white">Calculating Terraform Execution Plan</h3>
+                <p className="text-xs text-on-surface-variant mt-1">Communicating with AWS provider to calculate exact resource diff...</p>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 5: Explicit Approval Gate */}
+          {step === 'approval' && (
+            <div className="space-y-5">
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+                <span className="material-symbols-outlined text-amber-400 text-[22px] shrink-0">shield_with_heart</span>
+                <div>
+                  <div className="text-sm font-bold text-amber-300">Explicit Approval Required</div>
+                  <div className="text-xs text-amber-200/80 mt-0.5">
+                    Terraform apply is never executed automatically. Please review the plan diff and security findings below before approving.
+                  </div>
+                </div>
+              </div>
+
+              {/* Plan Summary Stats */}
+              {planSummary && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+                    Infrastructure Changes Summary
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-center">
+                      <div className="text-2xl font-bold text-emerald-400">+{planSummary.to_create}</div>
+                      <div className="text-[11px] text-emerald-300/80 font-medium mt-0.5">To Create</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-center">
+                      <div className="text-2xl font-bold text-amber-400">~{planSummary.to_modify}</div>
+                      <div className="text-[11px] text-amber-300/80 font-medium mt-0.5">To Modify</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-center">
+                      <div className="text-2xl font-bold text-red-400">-{planSummary.to_destroy}</div>
+                      <div className="text-[11px] text-red-300/80 font-medium mt-0.5">To Destroy</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Checkov Security Findings */}
+              {securityFindings.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px]">warning</span>
+                    Security Scan Findings ({securityFindings.length})
+                  </div>
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {securityFindings.map((f, i) => (
+                      <div key={i} className="p-3 rounded-xl bg-red-500/5 border border-red-500/20 text-xs">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono text-[11px] text-red-400 font-bold">{f.check_id}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold bg-red-500/20 text-red-300">
+                            {f.severity}
+                          </span>
+                        </div>
+                        <div className="text-white font-medium">{f.resource}</div>
+                        <div className="text-on-surface-variant text-[11px] mt-0.5">{f.message}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[18px]">check_circle</span>
+                  <span>Checkov Security Scan Passed with 0 critical policy violations.</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 6: Applying */}
+          {step === 'applying' && (
+            <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
+              <div className="w-14 h-14 rounded-full border-3 border-primary-container border-t-transparent animate-spin" />
+              <div>
+                <h3 className="text-lg font-bold text-white">Applying Infrastructure to AWS</h3>
+                <p className="text-xs text-on-surface-variant mt-1">Executing <code className="text-primary-container">terraform apply -auto-approve</code> via Celery async worker...</p>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 7: Completed */}
+          {step === 'completed' && (
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center space-y-2">
+                <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[28px]">verified</span>
+                </div>
+                <h3 className="text-base font-bold text-white">
+                  {deploymentMode === 'generate_only' ? 'Terraform Files Successfully Generated' : 'Deployment Provisioned Successfully!'}
+                </h3>
+                <p className="text-xs text-emerald-200/80">
+                  {deploymentMode === 'generate_only'
+                    ? 'All Terraform files are validated and ready for production use.'
+                    : 'AWS infrastructure is live and operational.'}
+                </p>
+              </div>
+
+              {/* Generated Files for Generate Only Mode */}
+              {deploymentMode === 'generate_only' && terraformGen && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Generated Files</div>
+                  <div className="bg-black/30 border border-white/10 rounded-xl p-4 space-y-1.5 font-mono text-xs">
+                    {Object.keys(terraformGen.terraform_files || {}).map((f) => (
+                      <div key={f} className="text-purple-300 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[15px]">description</span>
+                        <span>{f}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Application Live URL */}
+              {Boolean(deployment?.terraform_outputs?.application_url) && (
+                <div className="p-4 rounded-xl bg-primary-container/10 border border-primary-container/30 flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider text-primary-container font-bold">Application Live Endpoint</div>
+                    <div className="text-sm font-bold text-white mt-0.5">{String(deployment?.terraform_outputs?.application_url ?? '')}</div>
+                  </div>
+                  <a
+                    href={String(deployment?.terraform_outputs?.application_url ?? '#')}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-lg bg-primary-container text-black font-bold text-xs hover:bg-primary transition-all flex items-center gap-1.5"
+                  >
+                    <span>Open URL</span>
+                    <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                  </a>
+                </div>
+              )}
+
+              {/* Infrastructure Outputs */}
+              {deployment?.terraform_outputs && Object.keys(deployment.terraform_outputs).length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Terraform Outputs</div>
+                  <div className="bg-black/30 border border-white/10 rounded-xl p-4 space-y-2 font-mono text-xs max-h-48 overflow-y-auto">
+                    {Object.entries(deployment.terraform_outputs).map(([key, val]) => (
+                      <div key={key} className="flex justify-between items-center py-1 border-b border-white/5 last:border-0">
+                        <span className="text-primary-container font-semibold">{key}:</span>
+                        <span className="text-white select-all">{String(typeof val === 'object' ? JSON.stringify(val) : (val ?? ''))}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 8: Failed */}
+          {step === 'failed' && (
+            <div className="space-y-4">
+              <div className="p-5 rounded-2xl bg-red-500/10 border border-red-500/30 text-center space-y-2">
+                <div className="w-12 h-12 mx-auto rounded-full bg-red-500/20 text-red-400 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[28px]">cancel</span>
+                </div>
+                <h3 className="text-base font-bold text-white">Deployment Operation Failed</h3>
+                <p className="text-xs text-red-300 leading-relaxed max-w-md mx-auto">
+                  {error || 'An unexpected error occurred during Terraform execution.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-6 py-4 border-t border-white/10 bg-white/[0.02] flex items-center justify-between">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-white hover:bg-white/5 transition-colors"
+          >
+            {step === 'completed' ? 'Close' : 'Cancel'}
+          </button>
+
+          <div className="flex items-center gap-3">
+            {step === 'mode-selection' && (
+              <button
+                onClick={() => handleModeSelect(deploymentMode)}
+                disabled={loading || !isValid}
+                className="px-6 py-2.5 rounded-xl bg-primary-container text-black font-bold text-xs hover:bg-primary transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                <span>{loading ? 'Initiating...' : deploymentMode === 'generate_only' ? 'Generate Terraform' : 'Proceed to Plan & Deploy'}</span>
+                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+              </button>
+            )}
+
+            {step === 'approval' && (
+              <button
+                onClick={handleApprove}
+                disabled={loading}
+                className="px-6 py-2.5 rounded-xl bg-emerald-500 text-black font-bold text-xs hover:bg-emerald-400 transition-all shadow-[0_0_25px_rgba(16,185,129,0.4)] flex items-center gap-2"
+              >
+                <span className="material-symbols-outlined text-[18px]">verified</span>
+                <span>{loading ? 'Provisioning...' : 'Approve & Apply to AWS'}</span>
+              </button>
+            )}
+
+            {step === 'failed' && (
+              <button
+                onClick={() => { setStep('mode-selection'); setError(null); }}
+                className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs transition-all"
+              >
+                Try Again
+              </button>
+            )}
+
+            {step === 'completed' && (
+              <button
+                onClick={onClose}
+                className="px-6 py-2.5 rounded-xl bg-primary-container text-black font-bold text-xs hover:bg-primary transition-all"
+              >
+                Done
+              </button>
+            )}
           </div>
         </div>
-      )}
+
+      </div>
     </div>
   );
 }

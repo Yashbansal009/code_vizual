@@ -180,3 +180,11 @@ export interface CheckovFinding {
   resource: string;
   message: string;
 }
+
+export interface AWSCredentials {
+  accessKeyId: string;
+  secretAccessKey: string;
+  region?: string;
+  sessionToken?: string;
+}
+

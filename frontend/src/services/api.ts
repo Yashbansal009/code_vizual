@@ -1,4 +1,21 @@
+import { AWSCredentials } from '../types';
+
 const API_BASE = '/api';
+
+function buildAwsHeaders(credentials?: AWSCredentials): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (credentials?.accessKeyId && credentials?.secretAccessKey) {
+    headers['X-AWS-Access-Key-Id'] = credentials.accessKeyId.trim();
+    headers['X-AWS-Secret-Access-Key'] = credentials.secretAccessKey.trim();
+    if (credentials.region) {
+      headers['X-AWS-Region'] = credentials.region.trim();
+    }
+    if (credentials.sessionToken) {
+      headers['X-AWS-Session-Token'] = credentials.sessionToken.trim();
+    }
+  }
+  return headers;
+}
 
 export class ProjectService {
   static async create(name: string, description = '') {
@@ -129,8 +146,7 @@ export class ArchitectureService {
     return response.json();
   }
 
-  // --- Phase 3 Deployment methods ---
-
+  // Phase 3 Deployment Methods
   static async createDeployment(architectureId: number, payload: any) {
     const response = await fetch(`${API_BASE}/architectures/${architectureId}/deployments`, {
       method: 'POST',
@@ -147,13 +163,20 @@ export class ArchitectureService {
     return response.json();
   }
 
+  static async listDeployments(architectureId: number) {
+    const response = await fetch(`${API_BASE}/architectures/${architectureId}/deployments`);
+    if (!response.ok) throw new Error('Failed to list deployments');
+    return response.json();
+  }
+
   static async generateTerraformForDeployment(deploymentId: number) {
     const response = await fetch(`${API_BASE}/deployments/${deploymentId}/generate-terraform`, { method: 'POST' });
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: 'Failed to generate terraform' }));
       return { ok: false, error: err?.error || err?.detail || 'Failed to generate terraform' };
     }
-    return { ok: true, ...response.json() };
+    const data = await response.json();
+    return { ok: true, ...data };
   }
 
   static async runSecurityScan(deploymentId: number) {
@@ -162,7 +185,8 @@ export class ArchitectureService {
       const err = await response.json().catch(() => ({ error: 'Security scan failed' }));
       return { ok: false, error: err?.error || err?.detail || 'Security scan failed' };
     }
-    return { ok: true, ...response.json() };
+    const data = await response.json();
+    return { ok: true, ...data };
   }
 
   static async getSecurityScanResults(deploymentId: number) {
@@ -171,13 +195,18 @@ export class ArchitectureService {
     return response.json();
   }
 
-  static async runTerraformPlan(deploymentId: number) {
-    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/plan`, { method: 'POST' });
+  static async runTerraformPlan(deploymentId: number, credentials?: AWSCredentials) {
+    const headers = buildAwsHeaders(credentials);
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/plan`, {
+      method: 'POST',
+      headers,
+    });
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: 'Terraform plan failed' }));
       return { ok: false, error: err?.error || err?.detail || 'Terraform plan failed' };
     }
-    return { ok: true, ...response.json() };
+    const data = await response.json();
+    return { ok: true, ...data };
   }
 
   static async getTerraformPlanResults(deploymentId: number) {
@@ -196,16 +225,22 @@ export class ArchitectureService {
       const err = await response.json().catch(() => ({ error: 'Approval failed' }));
       return { ok: false, error: err?.error || err?.detail || 'Approval failed' };
     }
-    return { ok: true, ...response.json() };
+    const data = await response.json();
+    return { ok: true, ...data };
   }
 
-  static async applyDeployment(deploymentId: number) {
-    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/apply`, { method: 'POST' });
+  static async applyDeployment(deploymentId: number, credentials?: AWSCredentials) {
+    const headers = buildAwsHeaders(credentials);
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/apply`, {
+      method: 'POST',
+      headers,
+    });
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: 'Apply failed' }));
       return { ok: false, error: err?.error || err?.detail || 'Apply failed' };
     }
-    return { ok: true, ...response.json() };
+    const data = await response.json();
+    return { ok: true, ...data };
   }
 
   static async getDeploymentOutputs(deploymentId: number) {

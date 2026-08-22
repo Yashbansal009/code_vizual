@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import ReactFlow, { Background, Controls, MiniMap, addEdge, reconnectEdge, useEdgesState, useNodesState } from 'reactflow';
 import 'reactflow/dist/style.css';
 import './styles.css';
-import { ArchitectureService, AIService } from './services/api';
+import { ArchitectureService, AIService, ProjectService } from './services/api';
 import { ResourceNode } from './components/ResourceNode';
+import { DeploymentPanel } from './components/DeploymentPanel';
 import { useDesignerStore } from './store/designerStore';
-import { Architecture, ResourceNodeData, ValidationResult, CostEstimate, TerraformResult, AIAnalysisResult, AIRecommendationsResult, AIArchitectureProposal, AIStatusResponse } from './types';
+import { Architecture, ResourceNodeData, ValidationResult, CostEstimate, TerraformResult, AIAnalysisResult, AIRecommendationsResult, AIArchitectureProposal } from './types';
 
 const nodeTypes = { resourceNode: ResourceNode };
 
@@ -116,11 +117,11 @@ export function App() {
   const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResult | null>(null);
   const [aiRecommendations, setAiRecommendations] = useState<AIRecommendationsResult | null>(null);
   const [aiProposal, setAiProposal] = useState<AIArchitectureProposal | null>(null);
-  const [aiStatus, setAiStatus] = useState<AIStatusResponse | null>(null);
   const [aiPrompt, setAiPrompt] = useState('');
   const [phase2Loading, setPhase2Loading] = useState(false);
   const [phase2Error, setPhase2Error] = useState<string | null>(null);
   const [tfActiveFile, setTfActiveFile] = useState<keyof TerraformResult['files']>('main_tf');
+  const [isDeployOpen, setIsDeployOpen] = useState(false);
 
   const [history, setHistory] = useState<Array<{ id: string; title: string; time: string }>>([
     { id: '1', title: 'Changed Instance Type', time: '2 mins ago by You' },
@@ -299,6 +300,29 @@ export function App() {
       setPhase2Open(true);
     } catch (e: any) { setPhase2Error(e.message); }
     finally { setPhase2Loading(false); }
+  };
+
+  const handleOpenDeploy = async () => {
+    setPhase2Loading(true);
+    setPhase2Error(null);
+    try {
+      const targetId = await ensureSavedId();
+      if (!targetId) {
+        setPhase2Error('Could not save architecture to backend.');
+        return;
+      }
+      try {
+        const vRes = await ArchitectureService.validate(targetId);
+        setValidationResult(vRes);
+      } catch {
+        // Validation check failed, continue
+      }
+      setIsDeployOpen(true);
+    } catch (e: any) {
+      setPhase2Error(e.message || 'Failed to open deployment panel');
+    } finally {
+      setPhase2Loading(false);
+    }
   };
 
   const handleAiGenerate = async () => {
@@ -487,10 +511,19 @@ export function App() {
           {/* Save Architecture Button */}
           <button
             onClick={handleSave}
-            className="px-8 py-3 ml-2 rounded-lg bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold shadow-[0_0_20px_rgba(0,240,255,0.4)] hover:bg-primary transition-all active:scale-95 flex items-center gap-3"
+            className="px-6 py-3 ml-2 rounded-lg bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold shadow-[0_0_20px_rgba(0,240,255,0.4)] hover:bg-primary transition-all active:scale-95 flex items-center gap-2"
           >
             <span className="material-symbols-outlined text-[18px]">save</span>
-            Save Architecture
+            Save
+          </button>
+          {/* Phase 3 Deploy Button */}
+          <button
+            onClick={handleOpenDeploy}
+            className="px-6 py-3 ml-2 rounded-lg bg-gradient-to-r from-[#00F0FF] to-[#0099FF] text-black font-label-sm text-label-sm font-bold shadow-[0_0_25px_rgba(0,240,255,0.4)] hover:brightness-110 transition-all active:scale-95 flex items-center gap-2"
+            title="Open Phase 3 Cloud Deployment Panel (BYOC Supported)"
+          >
+            <span className="material-symbols-outlined text-[18px]">rocket_launch</span>
+            Deploy
           </button>
         </div>
       </header>
@@ -870,6 +903,22 @@ export function App() {
             AI Panel
           </button>
 
+          <div className="w-px h-5 bg-white/10" />
+
+          {/* Phase 3 Deploy Action */}
+          <button
+            id="btn-deploy"
+            onClick={handleOpenDeploy}
+            disabled={phase2Loading}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all
+              bg-gradient-to-r from-primary-container/20 to-blue-500/20 border border-primary-container/40 text-primary-container
+              hover:bg-primary-container/30 hover:shadow-[0_0_15px_rgba(0,240,255,0.3)] disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Deploy Architecture (Phase 3 BYOC)"
+          >
+            <span className="material-symbols-outlined text-[16px]">rocket_launch</span>
+            Deploy
+          </button>
+
           {phase2Loading && (
             <div className="flex items-center gap-1.5 text-xs text-primary-container animate-pulse">
               <span className="material-symbols-outlined text-[16px] animate-spin">autorenew</span>
@@ -1237,15 +1286,25 @@ export function App() {
         </div>
       )}
 
+      {/* PHASE 3 DEPLOYMENT PANEL MODAL */}
+      {isDeployOpen && (
+        <DeploymentPanel
+          architectureId={lastSavedId ?? 1}
+          architectureName={projectName || 'Cloud Architecture'}
+          isValid={!validationResult || validationResult.error_count === 0}
+          onClose={() => setIsDeployOpen(false)}
+        />
+      )}
+
       {/* SHARED COMPONENT: Footer */}
       <footer className="fixed bottom-0 left-0 w-full h-8 px-4 flex justify-between items-center z-50 bg-surface-container-lowest/50 backdrop-blur-md border-t border-white/10 font-label-sm text-label-sm cursor-default">
-        <div className="text-on-surface-variant">© 2024 • Cloud Vizual — Phase 2</div>
+        <div className="text-on-surface-variant">© 2024 • Cloud Vizual — Phase 3 (Deploy Engine)</div>
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2 hover:text-primary-container transition-colors text-on-surface-variant">
             <span className="w-2 h-2 rounded-full bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
             System Status: {status}
           </div>
-          <div className="text-on-surface-variant hover:text-primary-container transition-colors">v2.0.0-edu</div>
+          <div className="text-on-surface-variant hover:text-primary-container transition-colors">v3.0.0-deploy</div>
         </div>
       </footer>
     </div>
