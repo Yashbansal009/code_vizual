@@ -287,36 +287,36 @@ export function DeploymentPanel({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-      <div className="bg-[#0f172a] border border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-[0_0_80px_rgba(0,240,255,0.15)] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="bg-sidebar border border-subtle rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden font-body-md">
         
         {/* Header */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+        <div className="px-6 py-4 border-b border-subtle flex items-center justify-between bg-surface-container-lowest">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary-container/10 border border-primary-container/20 flex items-center justify-center text-primary-container">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
               <span className="material-symbols-outlined text-[22px]">rocket_launch</span>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-white tracking-wide">Cloud Deployment</h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container/20 text-primary-container uppercase">
+                <h2 className="text-base font-semibold text-on-surface tracking-wide">Cloud Deployment</h2>
+                <span className="px-2 py-0.5 rounded text-[10px] font-label-caps bg-primary/10 text-primary border border-primary/30 uppercase">
                   BYOC Ready
                 </span>
               </div>
-              <p className="text-xs text-on-surface-variant">Architecture: <span className="text-white font-medium">{architectureName}</span> (#{architectureId})</p>
+              <p className="text-xs text-on-surface-variant font-code-sm">Architecture: <span className="text-on-surface font-medium">{architectureName}</span> (#{architectureId})</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-on-surface-variant hover:text-white transition-colors"
+            className="w-8 h-8 rounded-lg hover:bg-surface-container flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
             title="Close modal"
           >
-            <span className="material-symbols-outlined text-[20px]">close</span>
+            <span className="material-symbols-outlined text-[18px]">close</span>
           </button>
         </div>
 
         {/* Progress Bar / Steps Breadcrumbs */}
-        <div className="px-6 py-2.5 border-b border-white/5 bg-black/20 flex items-center justify-between text-xs overflow-x-auto">
+        <div className="px-6 py-2.5 border-b border-subtle bg-surface-container-low flex items-center justify-between text-xs overflow-x-auto font-label-caps text-[11px]">
           {[
             { id: 'mode-selection', label: '1. Config & Keys' },
             { id: 'generating-terraform', label: '2. Generate TF' },
@@ -340,15 +340,15 @@ export function DeploymentPanel({
                 key={s.id}
                 className={`flex items-center gap-1.5 whitespace-nowrap font-medium ${
                   isCurrent
-                    ? 'text-primary-container font-bold'
+                    ? 'text-primary font-bold'
                     : isPassed
-                    ? 'text-emerald-400'
+                    ? 'text-success-emerald'
                     : 'text-on-surface-variant/40'
                 }`}
               >
                 <span>{isPassed && !isCurrent ? '✓' : ''}</span>
                 <span>{s.label}</span>
-                {idx < 5 && <span className="text-white/10 mx-1">›</span>}
+                {idx < 5 && <span className="text-on-surface-variant/20 mx-1">›</span>}
               </div>
             );
           })}
@@ -357,8 +357,8 @@ export function DeploymentPanel({
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {error && (
-            <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-start gap-3">
-              <span className="material-symbols-outlined text-[18px] text-red-400 shrink-0">error</span>
+            <div className="p-4 rounded-xl bg-danger-ruby/10 border border-danger-ruby/30 text-danger-ruby text-xs flex items-start gap-3">
+              <span className="material-symbols-outlined text-[18px] shrink-0">error</span>
               <div className="flex-1 leading-relaxed">{error}</div>
             </div>
           )}
@@ -369,21 +369,21 @@ export function DeploymentPanel({
               
               {/* Mode Selection Cards */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
-                  Select Deployment Mode
+                <label className="text-xs font-label-caps text-on-surface-variant tracking-wider">
+                  SELECT DEPLOYMENT MODE
                 </label>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div
                     onClick={() => setDeploymentMode('deploy')}
                     className={`p-4 rounded-xl border cursor-pointer transition-all ${
                       deploymentMode === 'deploy'
-                        ? 'border-primary-container bg-primary-container/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
-                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                        ? 'border-primary bg-primary/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
+                        : 'border-subtle bg-card-panel hover:bg-surface-container'
                     }`}
                   >
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="material-symbols-outlined text-primary-container text-[20px]">cloud_upload</span>
-                      <div className="font-bold text-white text-sm">Generate + Deploy to AWS</div>
+                      <span className="material-symbols-outlined text-primary text-[20px]">cloud_upload</span>
+                      <div className="font-semibold text-on-surface text-sm">Generate + Deploy to AWS</div>
                     </div>
                     <div className="text-xs text-on-surface-variant leading-relaxed">
                       Generates Terraform, runs Checkov security policy check, creates AWS plan, and provisions cloud resources.
@@ -394,13 +394,13 @@ export function DeploymentPanel({
                     onClick={() => setDeploymentMode('generate_only')}
                     className={`p-4 rounded-xl border cursor-pointer transition-all ${
                       deploymentMode === 'generate_only'
-                        ? 'border-primary-container bg-primary-container/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
-                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                        ? 'border-primary bg-primary/10 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
+                        : 'border-subtle bg-card-panel hover:bg-surface-container'
                     }`}
                   >
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="material-symbols-outlined text-purple-400 text-[20px]">description</span>
-                      <div className="font-bold text-white text-sm">Generate Terraform Only</div>
+                      <span className="material-symbols-outlined text-[#A855F7] text-[20px]">description</span>
+                      <div className="font-semibold text-on-surface text-sm">Generate Terraform Only</div>
                     </div>
                     <div className="text-xs text-on-surface-variant leading-relaxed">
                       Generates, formats, and validates Terraform code for local download without provisioning infrastructure.
@@ -411,11 +411,11 @@ export function DeploymentPanel({
 
               {/* AWS Cloud Credentials Box (BYOC) - Shown when deploy mode active */}
               {deploymentMode === 'deploy' && (
-                <div className="p-5 rounded-xl border border-white/10 bg-black/30 space-y-4">
-                  <div className="flex items-center gap-2 border-b border-white/10 pb-3">
-                    <span className="material-symbols-outlined text-[#FF9900] text-[20px]">vpn_key</span>
+                <div className="p-5 rounded-xl border border-subtle bg-card-panel space-y-4">
+                  <div className="flex items-center gap-2 border-b border-subtle pb-3">
+                    <span className="material-symbols-outlined text-warning-amber text-[20px]">vpn_key</span>
                     <div>
-                      <div className="text-sm font-bold text-white">AWS Cloud Credentials (BYOC)</div>
+                      <div className="text-sm font-semibold text-on-surface">AWS Cloud Credentials (BYOC)</div>
                       <div className="text-[11px] text-on-surface-variant">Deploy directly into your personal or organization AWS account</div>
                     </div>
                   </div>
@@ -423,21 +423,21 @@ export function DeploymentPanel({
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                          AWS Access Key ID <span className="text-red-400">*</span>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">
+                          AWS ACCESS KEY ID <span className="text-danger-ruby">*</span>
                         </label>
                         <input
                           type="text"
                           placeholder="AKIA..."
                           value={awsAccessKeyId}
                           onChange={(e) => setAwsAccessKeyId(e.target.value)}
-                          className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                          className="w-full bg-canvas border border-subtle rounded-md px-3 py-2 text-xs text-on-surface font-code-sm placeholder:text-neutral-600 focus:outline-none focus:border-primary"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                          AWS Secret Access Key <span className="text-red-400">*</span>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">
+                          AWS SECRET ACCESS KEY <span className="text-danger-ruby">*</span>
                         </label>
                         <div className="relative">
                           <input
@@ -445,12 +445,12 @@ export function DeploymentPanel({
                             placeholder="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
                             value={awsSecretAccessKey}
                             onChange={(e) => setAwsSecretAccessKey(e.target.value)}
-                            className="w-full bg-white/5 border border-white/10 rounded-lg pl-3 pr-9 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                            className="w-full bg-canvas border border-subtle rounded-md pl-3 pr-9 py-2 text-xs text-on-surface font-code-sm placeholder:text-neutral-600 focus:outline-none focus:border-primary"
                           />
                           <button
                             type="button"
                             onClick={() => setShowSecret(!showSecret)}
-                            className="absolute right-2.5 top-2 text-on-surface-variant hover:text-white"
+                            className="absolute right-2.5 top-2 text-on-surface-variant hover:text-on-surface cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-[16px]">
                               {showSecret ? 'visibility_off' : 'visibility'}
@@ -462,13 +462,13 @@ export function DeploymentPanel({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                          AWS Default Region
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">
+                          AWS DEFAULT REGION
                         </label>
                         <select
                           value={awsRegion}
                           onChange={(e) => setAwsRegion(e.target.value)}
-                          className="w-full bg-[#1e293b] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-primary-container"
+                          className="w-full bg-canvas border border-subtle rounded-md px-3 py-2 text-xs text-on-surface focus:outline-none focus:border-primary"
                         >
                           <option value="ap-south-1">ap-south-1 (Mumbai)</option>
                           <option value="us-east-1">us-east-1 (N. Virginia)</option>
@@ -481,15 +481,15 @@ export function DeploymentPanel({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                          AWS Session Token (Optional / STS)
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">
+                          AWS SESSION TOKEN (OPTIONAL / STS)
                         </label>
                         <input
                           type="password"
                           placeholder="Optional session token"
                           value={awsSessionToken}
                           onChange={(e) => setAwsSessionToken(e.target.value)}
-                          className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-primary-container"
+                          className="w-full bg-canvas border border-subtle rounded-md px-3 py-2 text-xs text-on-surface font-code-sm placeholder:text-neutral-600 focus:outline-none focus:border-primary"
                         />
                       </div>
                     </div>
@@ -500,12 +500,12 @@ export function DeploymentPanel({
                           type="checkbox"
                           checked={rememberSession}
                           onChange={(e) => setRememberSession(e.target.checked)}
-                          className="rounded border-white/20 bg-white/10 text-primary-container focus:ring-0"
+                          className="rounded border-subtle bg-canvas text-primary focus:ring-0"
                         />
                         <span className="text-[11px] text-on-surface-variant">Remember keys for this browser session</span>
                       </label>
 
-                      <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                      <span className="text-[11px] text-success-emerald flex items-center gap-1">
                         <span className="material-symbols-outlined text-[14px]">lock</span>
                         Zero DB storage guarantee
                       </span>
@@ -513,15 +513,14 @@ export function DeploymentPanel({
                   </div>
 
                   {/* Security Assurance Notice */}
-                  <div className="p-3 rounded-lg bg-primary-container/5 border border-primary-container/10 flex items-start gap-2.5 text-[11px] text-on-surface-variant">
-                    <span className="material-symbols-outlined text-primary-container text-[16px] shrink-0 mt-0.5">verified_user</span>
+                  <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 flex items-start gap-2.5 text-[11px] text-on-surface-variant">
+                    <span className="material-symbols-outlined text-primary text-[16px] shrink-0 mt-0.5">verified_user</span>
                     <span>
-                      <strong className="text-white">Security Guarantee:</strong> Your AWS credentials are transmitted securely in memory and passed directly to the ephemeral Terraform runner. They are <strong>never stored in the database</strong> or recorded in audit logs.
+                      <strong className="text-on-surface">Security Guarantee:</strong> Your AWS credentials are transmitted securely in memory and passed directly to the ephemeral Terraform runner. They are <strong>never stored in the database</strong> or recorded in audit logs.
                     </span>
                   </div>
                 </div>
               )}
-
 
               {/* Optional App Name & Container Image */}
               {deploymentMode === 'deploy' && (
@@ -754,10 +753,10 @@ export function DeploymentPanel({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-white/10 bg-white/[0.02] flex items-center justify-between">
+        <div className="px-6 py-4 border-t border-subtle bg-surface-container-lowest flex items-center justify-between">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-white hover:bg-white/5 transition-colors"
+            className="px-4 py-2 rounded-lg text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
           >
             {step === 'completed' ? 'Close' : 'Cancel'}
           </button>
@@ -767,7 +766,7 @@ export function DeploymentPanel({
               <button
                 onClick={() => handleModeSelect(deploymentMode)}
                 disabled={loading || !isValid}
-                className="px-6 py-2.5 rounded-xl bg-primary-container text-black font-bold text-xs hover:bg-primary transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
+                className="px-6 py-2.5 rounded-lg bg-primary text-sidebar font-bold text-xs hover:bg-primary/90 transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <span>{loading ? 'Initiating...' : deploymentMode === 'generate_only' ? 'Generate Terraform' : 'Proceed to Plan & Deploy'}</span>
                 <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
@@ -778,7 +777,7 @@ export function DeploymentPanel({
               <button
                 onClick={handleApprove}
                 disabled={loading}
-                className="px-6 py-2.5 rounded-xl bg-emerald-500 text-black font-bold text-xs hover:bg-emerald-400 transition-all shadow-[0_0_25px_rgba(16,185,129,0.4)] flex items-center gap-2"
+                className="px-6 py-2.5 rounded-lg bg-success-emerald text-sidebar font-bold text-xs hover:bg-success-emerald/90 transition-all shadow-[0_0_25px_rgba(16,185,129,0.4)] flex items-center gap-2 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[18px]">verified</span>
                 <span>{loading ? 'Provisioning...' : 'Approve & Apply to AWS'}</span>
@@ -788,7 +787,7 @@ export function DeploymentPanel({
             {step === 'failed' && (
               <button
                 onClick={() => { setStep('mode-selection'); setError(null); }}
-                className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs transition-all"
+                className="px-5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-semibold text-xs transition-all cursor-pointer"
               >
                 Try Again
               </button>
@@ -797,7 +796,7 @@ export function DeploymentPanel({
             {step === 'completed' && (
               <button
                 onClick={onClose}
-                className="px-6 py-2.5 rounded-xl bg-primary-container text-black font-bold text-xs hover:bg-primary transition-all"
+                className="px-6 py-2.5 rounded-lg bg-primary text-sidebar font-bold text-xs hover:bg-primary/90 transition-all cursor-pointer"
               >
                 Done
               </button>

@@ -1,3 +1,22 @@
+/* Syntax Highlighting */
+.syntax-keyword { color: #ff79c6; }
+.syntax-string { color: #f1fa8c; }
+.syntax-function { color: #50fa7b; }
+.syntax-comment { color: #6272a4; }
+.syntax-punctuation { color: #f8f8f2; }
+
+/* Scrollbar utilities */
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Glass Panel */
+.glass-panel {
+  background: rgba(19, 24, 38, 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 /* Ambient Background Glow */
 .ambient-glow {
   position: absolute;
@@ -6,15 +25,15 @@
   transform: translate(-50%, -50%);
   width: 150vw;
   height: 150vh;
-  background: radial-gradient(circle, rgba(0, 240, 255, 0.04) 0%, rgba(19, 17, 37, 0) 70%);
+  background: radial-gradient(circle, rgba(0, 240, 255, 0.03) 0%, rgba(9, 11, 16, 0) 70%);
   pointer-events: none;
-  z-index: -1;
+  z-index: 0;
 }
 
 /* Dot Grid Pattern */
 .bg-dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 /* React Flow Style Node Handle */
@@ -41,8 +60,8 @@
 
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -55,7 +74,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(0, 240, 255, 0.3);
 }
 
 /* ReactFlow Canvas Overrides */

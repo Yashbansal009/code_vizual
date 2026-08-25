@@ -3,64 +3,141 @@ import type { NodeProps } from 'reactflow';
 import type { ResourceNodeData } from '../types';
 
 export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
-  const getIcon = (type: string) => {
+  const getIcon = (type: string, providerType?: string) => {
+    switch (providerType) {
+      case 'aws_lambda_function': return 'functions';
+      case 'aws_autoscaling_group': return 'expand';
+      case 'aws_s3_bucket': return 'folder';
+      case 'aws_rds_instance': return 'storage';
+      case 'aws_vpc': return 'hub';
+      case 'aws_subnet': return 'grid_view';
+      case 'aws_internet_gateway': return 'public';
+      case 'aws_lb': return 'alt_route';
+      case 'aws_security_group': return 'shield';
+      case 'aws_iam_role': return 'badge';
+      case 'aws_cloudwatch': return 'monitoring';
+      default:
+        break;
+    }
     switch (type) {
-      case 'compute': return 'dns';
-      case 'database': return 'database';
+      case 'compute': return 'memory';
+      case 'database': return 'storage';
       case 'storage': return 'folder';
       case 'network': return 'hub';
       case 'security': return 'shield';
       case 'load_balancer': return 'alt_route';
       case 'identity': return 'badge';
-      case 'monitoring': return 'analytics';
+      case 'monitoring': return 'monitoring';
       case 'scaling': return 'expand';
       default: return 'cloud';
     }
   };
 
-  const iconName = getIcon(data.type);
+  const getCategoryColor = (type: string, providerType?: string) => {
+    if (providerType?.includes('lambda') || providerType?.includes('instance') || type === 'compute') {
+      return { border: 'border-warning-amber', bg: 'bg-warning-amber/20', text: 'text-warning-amber', bar: 'bg-warning-amber' };
+    }
+    if (providerType?.includes('rds') || type === 'database') {
+      return { border: 'border-primary', bg: 'bg-primary/20', text: 'text-primary', bar: 'bg-primary' };
+    }
+    if (providerType?.includes('vpc') || providerType?.includes('subnet') || type === 'network') {
+      return { border: 'border-[#A855F7]', bg: 'bg-[#A855F7]/20', text: 'text-[#A855F7]', bar: 'bg-[#A855F7]' };
+    }
+    if (providerType?.includes('security') || type === 'security') {
+      return { border: 'border-danger-ruby', bg: 'bg-danger-ruby/20', text: 'text-danger-ruby', bar: 'bg-danger-ruby' };
+    }
+    return { border: 'border-primary', bg: 'bg-primary/20', text: 'text-primary', bar: 'bg-primary' };
+  };
+
+  const iconName = getIcon(data.type, data.providerType);
+  const colorTheme = getCategoryColor(data.type, data.providerType);
+  const props = data.properties || {};
+
+  const renderDetails = () => {
+    switch (data.providerType) {
+      case 'aws_instance':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">type</span><span className="text-primary font-mono">{String(props.instance_type ?? 't3.medium')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">ami</span><span className="text-on-surface font-mono truncate ml-2 max-w-[120px]">{String(props.ami ?? 'ami-0c55b1...')}</span></div>
+          </>
+        );
+      case 'aws_lambda_function':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">runtime</span><span className="text-primary font-mono">{String(props.runtime ?? 'python3.12')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">handler</span><span className="text-on-surface font-mono truncate ml-2 max-w-[120px]">{String(props.handler ?? 'lambda_handler')}</span></div>
+          </>
+        );
+      case 'aws_rds_instance':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">engine</span><span className="text-primary font-mono uppercase">{String(props.engine ?? 'postgres')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">class</span><span className="text-on-surface font-mono">{String(props.instance_class ?? 'db.t3.medium')}</span></div>
+          </>
+        );
+      case 'aws_s3_bucket':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">versioning</span><span className="text-success-emerald font-mono">{String(props.versioning ?? 'Enabled')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">encryption</span><span className="text-on-surface font-mono">{String(props.encryption ?? 'AES256')}</span></div>
+          </>
+        );
+      case 'aws_vpc':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">cidr</span><span className="text-primary font-mono">{String(props.cidr_block ?? '10.0.0.0/16')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">dns</span><span className="text-success-emerald font-mono">Enabled</span></div>
+          </>
+        );
+      case 'aws_subnet':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">cidr</span><span className="text-primary font-mono">{String(props.cidr_block ?? '10.0.1.0/24')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">az</span><span className="text-on-surface font-mono">{String(props.availability_zone ?? 'ap-south-1a')}</span></div>
+          </>
+        );
+      default:
+        return (
+          <>
+            {Object.keys(props).length > 0 ? (
+              Object.entries(props).slice(0, 2).map(([key, val]) => (
+                <div key={key} className="flex justify-between items-center">
+                  <span className="text-on-surface-variant capitalize">{key.replace(/_/g, ' ')}</span>
+                  <span className="text-on-surface font-mono truncate max-w-[120px]">{String(val)}</span>
+                </div>
+              ))
+            ) : (
+              <div className="text-[11px] text-on-surface-variant italic">Default configuration</div>
+            )}
+          </>
+        );
+    }
+  };
 
   return (
     <div
-      className={`relative w-64 rounded-xl bg-[rgba(255,255,255,0.03)] backdrop-blur-xl border ${
-        selected ? 'border-primary-container shadow-[0_0_40px_rgba(0,240,255,0.25)]' : 'border-[rgba(255,255,255,0.08)] hover:border-white/20'
-      } shadow-[0_10px_30px_rgba(0,0,0,0.5)] z-20 group text-left transition-all duration-200`}
+      className={`relative w-[230px] glass-panel rounded-lg shadow-xl z-10 flex flex-col cursor-pointer transition-all duration-200 group ${
+        selected ? 'border-primary shadow-[0_0_20px_rgba(0,240,255,0.3)]' : 'hover:border-white/20'
+      }`}
     >
-      {/* Inner Glow Line */}
-      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary-container/50 to-transparent" />
+      {/* Category Left Strip */}
+      <div className={`absolute left-0 top-0 bottom-0 w-1 ${colorTheme.bar} rounded-l-lg`} />
 
       {/* Header */}
-      <div className="p-5 border-b border-white/5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded bg-primary-container/10 border border-primary-container/20 flex items-center justify-center text-primary-container">
-            <span className="material-symbols-outlined text-[20px]">{iconName}</span>
+      <div className="p-3 pl-4 border-b border-subtle flex items-center justify-between bg-black/20 rounded-t-lg">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className={`w-6 h-6 rounded ${colorTheme.bg} ${colorTheme.text} flex items-center justify-center border border-white/10 shrink-0`}>
+            <span className="material-symbols-outlined text-[14px]">{iconName}</span>
           </div>
-          <div>
-            <div className="font-label-sm text-label-sm text-on-surface mb-0.5">{data.label}</div>
-            <div className="text-[11px] text-primary-container font-mono">{data.providerType}</div>
-          </div>
+          <span className="font-medium text-[13px] text-on-surface truncate">{data.label}</span>
         </div>
-        <div className="px-3 py-1 rounded-full bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20 font-label-sm text-[11px]">
-          Running
-        </div>
+        <div className="w-2 h-2 rounded-full bg-success-emerald shadow-[0_0_5px_#10B981] shrink-0" title="Running" />
       </div>
 
-      {/* Node Content Properties */}
-      <div className="p-5 space-y-3 font-label-sm text-label-sm text-on-surface-variant">
-        {Boolean(data.properties?.instance_type) && (
-          <div className="flex justify-between">
-            <span>Type</span>
-            <span className="text-on-surface font-mono">{String(data.properties.instance_type)}</span>
-          </div>
-        )}
-        <div className="flex justify-between">
-          <span>IP</span>
-          <span className="text-on-surface">192.168.1.100</span>
-        </div>
-        <div className="flex justify-between">
-          <span>VPC</span>
-          <span className="text-on-surface">vpc-main-east</span>
-        </div>
+      {/* Body Properties */}
+      <div className="p-3 pl-4 flex flex-col gap-1.5 font-code-sm text-[11px]">
+        {renderDetails()}
       </div>
 
       {/* Delete Action on Hover */}
@@ -69,7 +146,7 @@ export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
           e.stopPropagation();
           data.onDelete?.();
         }}
-        className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-3 -right-3 bg-red-500/20 text-red-400 border border-red-500/30 w-6 h-6 rounded-full flex items-center justify-center text-xs hover:bg-red-500 hover:text-white z-30"
+        className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 -right-2.5 bg-danger-ruby/20 text-danger-ruby border border-danger-ruby/40 w-5 h-5 rounded-full flex items-center justify-center text-[10px] hover:bg-danger-ruby hover:text-white z-30 shadow-md cursor-pointer"
         title="Delete Node"
       >
         ✕
@@ -79,13 +156,14 @@ export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
       <Handle
         type="target"
         position={Position.Left}
-        className="!w-2.5 !h-2.5 !bg-primary-container !border-none !box-shadow-[0_0_10px_rgba(0,240,255,0.8)] cursor-crosshair"
+        className="!w-2.5 !h-2.5 !bg-primary !border !border-canvas !shadow-[0_0_8px_rgba(0,240,255,0.8)] cursor-crosshair"
       />
       <Handle
         type="source"
         position={Position.Right}
-        className="!w-2.5 !h-2.5 !bg-primary-container !border-none !box-shadow-[0_0_10px_rgba(0,240,255,0.8)] cursor-crosshair"
+        className="!w-2.5 !h-2.5 !bg-primary !border !border-canvas !shadow-[0_0_8px_rgba(0,240,255,0.8)] cursor-crosshair"
       />
     </div>
   );
 }
+

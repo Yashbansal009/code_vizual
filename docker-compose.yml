@@ -34,7 +34,7 @@ services:
     command: >
       sh -c "apt-get update -qq &&
              apt-get install -y -qq wget unzip &&
-             which terraform > /dev/null 2>&1 || (wget -q https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip && unzip -q -o terraform_1.10.5_linux_amd64.zip -d /usr/local/bin/ && rm -f terraform_1.10.5_linux_amd64.zip) &&
+             which terraform > /dev/null 2>&1 || (wget -q https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip -O /tmp/tf.zip && unzip -q -o /tmp/tf.zip -d /usr/local/bin/ && rm -f /tmp/tf.zip) &&
              pip install -r requirements.txt &&
              alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"

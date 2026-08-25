@@ -54,4 +54,34 @@ describe('ResourceNode', () => {
     renderNode('network', 'VPC', 'aws_vpc');
     expect(screen.getByTitle('Delete Node')).toBeInTheDocument();
   });
+
+  it('renders IAM Role security properties without hardcoded EC2 IP', () => {
+    render(
+      <ReactFlowProvider>
+        <ResourceNode
+          {...({
+            id: 'iam-1',
+            type: 'resourceNode',
+            data: {
+              label: 'IAM Role',
+              type: 'identity',
+              providerType: 'aws_iam_role',
+              properties: { service: 'ec2.amazonaws.com', role_policy: 'AmazonEC2ReadOnlyAccess' },
+              onDelete: () => {},
+            },
+            selected: false,
+            isConnectable: true,
+            xPos: 0,
+            yPos: 0,
+            zIndex: 0,
+            dragging: false,
+          } as any)}
+        />
+      </ReactFlowProvider>
+    );
+    expect(screen.getByText('IAM Role')).toBeInTheDocument();
+    expect(screen.getByText('aws_iam_role')).toBeInTheDocument();
+    expect(screen.getByText('ec2.amazonaws.com')).toBeInTheDocument();
+    expect(screen.queryByText('192.168.1.100')).not.toBeInTheDocument();
+  });
 });
