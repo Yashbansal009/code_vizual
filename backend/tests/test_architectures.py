@@ -152,6 +152,12 @@ def test_validate_architecture(client):
     assert response.json()["valid"] is True
 
 
+def test_validate_architecture_direct(client):
+    response = client.post("/api/architectures/validate", json=VALID_ARCHITECTURE)
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
 def test_list_all_architectures(client):
     p1 = _create_project(client, "P1")
     p2 = _create_project(client, "P2")

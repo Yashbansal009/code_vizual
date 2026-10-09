@@ -16,3 +16,8 @@ class Architecture(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     project = relationship("Project", backref="architectures")
+    deployments = relationship("Deployment", back_populates="architecture", cascade="all, delete-orphan",
+                               foreign_keys="Deployment.architecture_id")
+    terraform_generations = relationship("TerraformGeneration", back_populates="architecture",
+                                         cascade="all, delete-orphan",
+                                         foreign_keys="TerraformGeneration.architecture_id")

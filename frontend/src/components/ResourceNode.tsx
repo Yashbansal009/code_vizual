@@ -130,7 +130,12 @@ export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
           <div className={`w-6 h-6 rounded ${colorTheme.bg} ${colorTheme.text} flex items-center justify-center border border-white/10 shrink-0`}>
             <span className="material-symbols-outlined text-[14px]">{iconName}</span>
           </div>
-          <span className="font-medium text-[13px] text-on-surface truncate">{data.label}</span>
+          <div className="min-w-0">
+            <span className="font-medium text-[13px] text-on-surface truncate block">{data.label}</span>
+            {data.providerType && (
+              <span className="text-[10px] text-on-surface-variant font-mono truncate block">{data.providerType}</span>
+            )}
+          </div>
         </div>
         <div className="w-2 h-2 rounded-full bg-success-emerald shadow-[0_0_5px_#10B981] shrink-0" title="Running" />
       </div>

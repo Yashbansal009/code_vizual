@@ -2,6 +2,7 @@
 from app.celery_config import app
 from app.database.session import SessionLocal
 from app.models.deployment import Deployment, TerraformGeneration, DeploymentStatus
+from app.models.project import Project  # noqa: F401 — needed so SQLAlchemy resolves Architecture.project backref
 from app.services.deployment_service import DeploymentService
 from app.terraform.execution import TerraformExecutor
 from app.terraform.checkov_scanner import CheckovScanner

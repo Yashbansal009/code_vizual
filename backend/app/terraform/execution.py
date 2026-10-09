@@ -137,10 +137,11 @@ class TerraformExecutor:
             plan_output = result.stdout + result.stderr
             
             if result.returncode != 0:
+                err_msg = _extract_terraform_error(plan_output, result.stderr)
                 return False, {
                     "success": False,
                     "plan_output": plan_output,
-                    "error": "Terraform plan failed",
+                    "error": f"Terraform plan failed:\n{err_msg}",
                 }
             
             # Parse plan output to extract resource changes
@@ -186,6 +187,22 @@ class TerraformExecutor:
             env.update(aws_env)
         
         try:
+            # Always init first (apply may run in a different worker than plan)
+            init_result = subprocess.run(
+                ["terraform", "init", "-no-color"],
+                cwd=deploy_dir,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=env,
+            )
+
+            if init_result.returncode != 0:
+                return False, {
+                    "success": False,
+                    "error": f"Terraform init failed: {init_result.stderr or init_result.stdout}",
+                }
+
             # Build command
             cmd = ["terraform", "apply", "-no-color"]
             if auto_approve:
@@ -203,10 +220,11 @@ class TerraformExecutor:
             apply_output = result.stdout + result.stderr
             
             if result.returncode != 0:
+                err_msg = _extract_terraform_error(apply_output, result.stderr)
                 return False, {
                     "success": False,
                     "apply_output": apply_output,
-                    "error": "Terraform apply failed",
+                    "error": f"Terraform apply failed:\n{err_msg}",
                 }
             
             # Retrieve outputs
@@ -280,39 +298,95 @@ class TerraformExecutor:
             return False, str(e)
 
 
+def _extract_terraform_error(output: str, stderr: str = "") -> str:
+    """Extract actionable error message from terraform output."""
+    if stderr and stderr.strip():
+        clean_err = stderr.strip()
+        if "Error:" in clean_err or len(clean_err) > 10:
+            return clean_err
+
+    if not output:
+        return "Unknown error (empty output)"
+
+    # Look for "Error:" in output (Terraform standard format)
+    idx = output.find("Error:")
+    if idx != -1:
+        return output[idx:].strip()
+
+    lower_idx = output.lower().find("error:")
+    if lower_idx != -1:
+        return output[lower_idx:].strip()
+
+    # Fallback to tail lines of output where failures reside
+    lines = output.strip().splitlines()
+    if len(lines) > 25:
+        return "\n".join(lines[-25:])
+    return output.strip()
+
+
 def _parse_plan_output(output: str) -> Dict[str, int]:
     """Parse terraform plan output to extract resource change counts.
     
-    Looks for summary line: "Plan: X to add, Y to change, Z to destroy."
+    Supports both human-readable text ("Plan: X to add, Y to change, Z to destroy.")
+    and JSON event stream. Returns both to_create/to_add and to_modify/to_change keys.
     """
+    to_create = 0
+    to_modify = 0
+    to_destroy = 0
+
     try:
-        for line in output.split("\n"):
+        # 1. Check for JSON lines if output is JSON-streamed
+        for line in output.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    data = json.loads(line)
+                    if data.get("type") == "change_summary":
+                        changes = data.get("changes", {})
+                        to_create = changes.get("add", 0)
+                        to_modify = changes.get("change", 0)
+                        to_destroy = changes.get("remove", 0)
+                        return {
+                            "to_create": to_create,
+                            "to_modify": to_modify,
+                            "to_destroy": to_destroy,
+                            "to_add": to_create,
+                            "to_change": to_modify,
+                        }
+                except Exception:
+                    pass
+
+        # 2. Check for human-readable "Plan: X to add, Y to change, Z to destroy."
+        for line in output.splitlines():
             if "Plan:" in line:
-                # Expected format: "Plan: 5 to add, 0 to change, 0 to destroy."
                 parts = line.split(":")
                 if len(parts) > 1:
                     summary = parts[1].strip()
-                    # Extract numbers
-                    to_add = 0
-                    to_change = 0
-                    to_destroy = 0
-                    
                     if " to add" in summary:
-                        to_add = int(summary.split(" to add")[0].strip().split()[-1])
+                        to_create = int(summary.split(" to add")[0].strip().split()[-1])
                     if " to change" in summary:
-                        to_change = int(summary.split(" to change")[0].strip().split()[-1])
+                        to_modify = int(summary.split(" to change")[0].strip().split()[-1])
                     if " to destroy" in summary:
                         to_destroy = int(summary.split(" to destroy")[0].strip().split()[-1])
-                    
                     return {
-                        "to_add": to_add,
-                        "to_change": to_change,
+                        "to_create": to_create,
+                        "to_modify": to_modify,
                         "to_destroy": to_destroy,
+                        "to_add": to_create,
+                        "to_change": to_modify,
                     }
-        
-        return {"to_add": 0, "to_change": 0, "to_destroy": 0}
+
+        return {
+            "to_create": to_create,
+            "to_modify": to_modify,
+            "to_destroy": to_destroy,
+            "to_add": to_create,
+            "to_change": to_modify,
+        }
     except Exception:
-        return {"to_add": 0, "to_change": 0, "to_destroy": 0}
+        return {"to_create": 0, "to_modify": 0, "to_destroy": 0, "to_add": 0, "to_change": 0}
 
 
 def _get_terraform_outputs(deploy_dir: str, env: Dict[str, str]) -> Dict[str, Any]:

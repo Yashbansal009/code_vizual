@@ -94,6 +94,29 @@ export function DeploymentPanel({
     return undefined;
   };
 
+
+  const downloadTerraformFiles = () => {
+    // Prefer backend zip endpoint (full files)
+    if (deployment?.id) {
+      ArchitectureService.downloadTerraformZip(deployment.id);
+      return;
+    }
+    // Fallback: download from in-memory terraform_files (already full content since we fixed truncation)
+    if (!terraformGen?.terraform_files) return;
+    const files = terraformGen.terraform_files as Record<string, string>;
+    Object.entries(files).forEach(([filename, content]) => {
+      const blob = new Blob([content as string], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+  };
+
   const handleModeSelect = async (mode: 'generate_only' | 'deploy') => {
     if (!isValid) {
       setError('Cannot deploy: Architecture has validation errors. Please fix them in the canvas first.');
@@ -303,7 +326,7 @@ export function DeploymentPanel({
                   BYOC Ready
                 </span>
               </div>
-              <p className="text-xs text-on-surface-variant font-code-sm">Architecture: <span className="text-on-surface font-medium">{architectureName}</span> (#{architectureId})</p>
+              <p className="text-xs text-on-surface-variant font-code-sm">Architecture: <span className="text-on-surface font-medium">{architectureName}</span></p>
             </div>
           </div>
           <button
@@ -684,8 +707,8 @@ export function DeploymentPanel({
                 </p>
               </div>
 
-              {/* Generated Files for Generate Only Mode */}
-              {deploymentMode === 'generate_only' && terraformGen && (
+              {/* Generated Files — always show when terraform is available */}
+              {terraformGen && (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Generated Files</div>
                   <div className="bg-black/30 border border-white/10 rounded-xl p-4 space-y-1.5 font-mono text-xs">
@@ -696,6 +719,13 @@ export function DeploymentPanel({
                       </div>
                     ))}
                   </div>
+                  <button
+                    onClick={downloadTerraformFiles}
+                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs transition-all shadow-[0_0_16px_rgba(168,85,247,0.4)] cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">download</span>
+                    <span>Download .zip</span>
+                  </button>
                 </div>
               )}
 

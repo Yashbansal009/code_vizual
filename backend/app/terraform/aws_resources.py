@@ -46,8 +46,9 @@ def aws_subnet(resource: Dict[str, Any]) -> str:
 
 def aws_security_group(resource: Dict[str, Any]) -> str:
     name = _resource_name(resource["name"])
+    sg_name = name.replace("_", "-")
     return f'''resource "aws_security_group" "{name}" {{
-  name        = "{resource["name"]}"
+  name        = "{sg_name}"
   description = "Security group for {resource["name"]}"
   vpc_id      = aws_vpc.main.id
 
@@ -107,9 +108,11 @@ def aws_instance(resource: Dict[str, Any]) -> str:
 
 def aws_lb(resource: Dict[str, Any]) -> str:
     name = _resource_name(resource["name"])
+    lb_name = name.replace("_", "-")[:32].strip("-")
+    tg_name = f"{name.replace('_', '-')[:28].strip('-')}-tg"
     lb_type = resource.get("properties", {}).get("load_balancer_type", "application")
     return f'''resource "aws_lb" "{name}" {{
-  name               = "{resource["name"]}"
+  name               = "{lb_name}"
   internal           = false
   load_balancer_type = "{lb_type}"
   subnets            = [aws_subnet.main.id]
@@ -124,7 +127,7 @@ def aws_lb(resource: Dict[str, Any]) -> str:
 }}
 
 resource "aws_lb_target_group" "{name}_tg" {{
-  name     = "{name}-tg"
+  name     = "{tg_name}"
   port     = 80
   protocol = "HTTP"
   vpc_id   = aws_vpc.main.id
@@ -152,13 +155,14 @@ resource "aws_lb_listener" "{name}_http" {{
 
 def aws_rds_instance(resource: Dict[str, Any]) -> str:
     name = _resource_name(resource["name"])
+    rds_id = name.replace("_", "-")[:63].strip("-")
     props = resource.get("properties", {})
     instance_class = props.get("instance_class", "db.t3.medium")
     engine = props.get("engine", "mysql")
     engine_version = props.get("engine_version", "8.0")
     allocated_storage = props.get("allocated_storage", 20)
     return f'''resource "aws_db_instance" "{name}" {{
-  identifier        = "{name}"
+  identifier        = "{rds_id}"
   engine            = "{engine}"
   engine_version    = "{engine_version}"
   instance_class    = "{instance_class}"
@@ -171,7 +175,7 @@ def aws_rds_instance(resource: Dict[str, Any]) -> str:
 
   backup_retention_period = 7
   skip_final_snapshot     = false
-  final_snapshot_identifier = "{name}-final-snapshot"
+  final_snapshot_identifier = "{rds_id}-final-snapshot"
 
   tags = {{
     Name        = "{resource["name"]}"
@@ -183,8 +187,16 @@ def aws_rds_instance(resource: Dict[str, Any]) -> str:
 
 def aws_s3_bucket(resource: Dict[str, Any]) -> str:
     name = _resource_name(resource["name"])
+    custom_bucket = resource.get("properties", {}).get("bucket") or resource.get("properties", {}).get("bucket_name")
+    if custom_bucket:
+        sanitized = custom_bucket.lower().replace("_", "-").replace(" ", "-").strip("-")
+        bucket_attr = f'bucket = "{sanitized}"'
+    else:
+        sanitized_prefix = name.replace("_", "-").strip("-")[:25]
+        bucket_attr = f'bucket_prefix = "{sanitized_prefix}-${{var.environment}}-"'
+
     return f'''resource "aws_s3_bucket" "{name}" {{
-  bucket = "{name}-${{var.environment}}"
+  {bucket_attr}
 
   tags = {{
     Name        = "{resource["name"]}"

@@ -281,29 +281,40 @@ export function App() {
     setStatus('Redo');
   }, [nodes, edges]);
 
+  const buildCurrentArchitecture = (): Architecture => ({
+    version: '1.0',
+    provider,
+    region,
+    resources: nodes.map((node) => ({
+      id: node.id,
+      type: node.data.type,
+      provider_type: node.data.providerType,
+      name: node.data.label,
+      properties: node.data.properties ?? {},
+      position: node.position,
+    })),
+    connections: edges.map((edge) => ({
+      id: edge.id,
+      from: edge.source,
+      to: edge.target,
+      relationship: 'contains',
+    })),
+  });
+
   const handleSave = async (): Promise<number | null> => {
-    const architecture: Architecture = {
-      version: '1.0',
-      provider,
-      region,
-      resources: nodes.map((node) => ({
-        id: node.id,
-        type: node.data.type,
-        provider_type: node.data.providerType,
-        name: node.data.label,
-        properties: node.data.properties ?? {},
-        position: node.position,
-      })),
-      connections: edges.map((edge) => ({
-        id: edge.id,
-        from: edge.source,
-        to: edge.target,
-        relationship: 'contains',
-      })),
-    };
+    const architecture = buildCurrentArchitecture();
 
     try {
       let result;
+      if (lastSavedId) {
+        // Update existing architecture instead of creating a duplicate
+        await ArchitectureService.update(lastSavedId, projectName, architecture);
+        setStatus('Saved Successfully');
+        const saved = await ArchitectureService.list();
+        setArchitectures(saved);
+        return lastSavedId;
+      }
+
       try {
         result = await ArchitectureService.create(1, projectName, architecture);
       } catch (err: any) {
@@ -333,9 +344,18 @@ export function App() {
   const handleValidate = async () => {
     setPhase2Loading(true); setPhase2Error(null);
     try {
-      const targetId = await ensureSavedId();
-      if (!targetId) { setPhase2Error('Could not save architecture to backend.'); return; }
-      const res = await ArchitectureService.validate(targetId);
+      const architecture = buildCurrentArchitecture();
+      let res;
+      try {
+        // Validate directly using current canvas architecture without creating or modifying database records
+        res = await ArchitectureService.validate(architecture);
+      } catch {
+        if (lastSavedId) {
+          res = await ArchitectureService.validate(lastSavedId);
+        } else {
+          throw new Error('Failed to validate architecture');
+        }
+      }
       setValidationResult(res);
       setPhase2Tab('validate');
       setPhase2Open(true);
@@ -346,9 +366,19 @@ export function App() {
   const handleCost = async () => {
     setPhase2Loading(true); setPhase2Error(null);
     try {
-      const targetId = await ensureSavedId();
-      if (!targetId) { setPhase2Error('Could not save architecture to backend.'); return; }
-      const res = await ArchitectureService.getCost(targetId);
+      const architecture = buildCurrentArchitecture();
+      let res;
+      try {
+        res = await ArchitectureService.getCost(architecture);
+      } catch {
+        if (lastSavedId) {
+          res = await ArchitectureService.getCost(lastSavedId);
+        } else {
+          const targetId = await ensureSavedId();
+          if (!targetId) { setPhase2Error('Could not save architecture to backend.'); return; }
+          res = await ArchitectureService.getCost(targetId);
+        }
+      }
       setCostEstimate(res);
       setPhase2Tab('cost');
       setPhase2Open(true);
@@ -594,7 +624,7 @@ export function App() {
   };
 
   const handleDeleteArchitecture = async (id: number, name: string) => {
-    if (!window.confirm(`Are you sure you want to delete "${name}" (#${id})?`)) {
+    if (!window.confirm(`Are you sure you want to delete "${name}"?`)) {
       return;
     }
     try {
@@ -744,10 +774,9 @@ export function App() {
                   className={`group flex items-center gap-1.5 px-3 h-full text-[13px] font-medium transition-colors cursor-pointer ${
                     isActive ? 'border-b-2 border-primary text-on-surface bg-primary/5' : 'text-on-surface-variant hover:text-on-surface'
                   }`}
-                  title={`Switch to ${arch.name} (#${arch.id})`}
+                  title={`Switch to ${arch.name}`}
                 >
                   <span className="truncate max-w-[120px]">{arch.name}</span>
-                  <span className="text-[10px] opacity-50 font-mono">#{arch.id}</span>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -1614,7 +1643,6 @@ export function App() {
                   <div key={arch.id} className="p-2.5 rounded bg-card-panel border border-subtle flex justify-between items-center group hover:border-border-active transition-all">
                     <div className="min-w-0 flex-1 pr-2">
                       <div className="text-xs text-on-surface font-medium truncate">{arch.name}</div>
-                      <div className="text-[10px] text-on-surface-variant font-mono">ID: #{arch.id}</div>
                     </div>
                     <div className="flex items-center gap-1">
                       <button

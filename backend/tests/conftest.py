@@ -6,11 +6,15 @@ from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.database.session import Base, get_db
 
+from sqlalchemy.pool import StaticPool
+
 # Use SQLite in-memory for tests (no PostgreSQL required)
-SQLALCHEMY_TEST_DATABASE_URL = "sqlite:///./test.db"
+SQLALCHEMY_TEST_DATABASE_URL = "sqlite:///:memory:"
 
 engine = create_engine(
-    SQLALCHEMY_TEST_DATABASE_URL, connect_args={"check_same_thread": False}
+    SQLALCHEMY_TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

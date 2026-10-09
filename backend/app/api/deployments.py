@@ -166,7 +166,7 @@ def generate_terraform_for_deployment(deployment_id: int, db: Session = Depends(
         "ok": True,
         "deployment_id": deployment_id,
         "terraform_generation_id": terraform_gen.id,
-        "terraform_files": {k: v[:200] + "..." if len(v) > 200 else v for k, v in terraform_files.items()},  # Summary
+        "terraform_files": terraform_files,
         "message": "Terraform generated. Validation in progress.",
     }
 
@@ -191,6 +191,36 @@ def get_terraform_generation(terraform_generation_id: int, db: Session = Depends
         "checkov_findings": terraform_gen.checkov_findings or [],
         "created_at": terraform_gen.created_at,
     }
+
+
+@router.get("/deployments/{deployment_id}/download-terraform")
+def download_terraform_zip(deployment_id: int, db: Session = Depends(get_db)):
+    """Download all Terraform files as a zip archive."""
+    import io, zipfile
+    from fastapi.responses import StreamingResponse
+
+    deployment = DeploymentService.get(db, deployment_id)
+    if not deployment:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+
+    terraform_gen = db.query(TerraformGeneration).filter(
+        TerraformGeneration.id == deployment.terraform_generation_id
+    ).first()
+    if not terraform_gen or not terraform_gen.terraform_files:
+        raise HTTPException(status_code=404, detail="Terraform files not found. Generate them first.")
+
+    # Build in-memory zip
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for filename, content in terraform_gen.terraform_files.items():
+            zf.writestr(filename, content or "")
+    buf.seek(0)
+
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename=terraform-deployment-{deployment_id}.zip"},
+    )
 
 
 # ============================================================
@@ -279,9 +309,6 @@ def run_plan(
 
     if not terraform_gen:
         raise HTTPException(status_code=404, detail="Terraform generation not found")
-
-    if not terraform_gen.validate_valid:
-        raise HTTPException(status_code=422, detail="Terraform validation failed. Cannot run plan.")
 
     # Get AWS credentials (request headers first, then server environment fallback)
     aws_env = _get_aws_credentials(

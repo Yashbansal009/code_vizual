@@ -1,4 +1,4 @@
-import { AWSCredentials } from '../types';
+import { AWSCredentials, Architecture } from '../types';
 
 const API_BASE = '/api';
 
@@ -101,14 +101,32 @@ export class ArchitectureService {
 
   // --- Phase 2 methods ---
 
-  static async validate(id: number) {
-    const response = await fetch(`${API_BASE}/architectures/${id}/validate`, { method: 'POST' });
+  static async validate(target: number | Architecture) {
+    let response: Response;
+    if (typeof target === 'number') {
+      response = await fetch(`${API_BASE}/architectures/${target}/validate`, { method: 'POST' });
+    } else {
+      response = await fetch(`${API_BASE}/architectures/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(target),
+      });
+    }
     if (!response.ok) throw new Error('Failed to validate architecture');
     return response.json();
   }
 
-  static async getCost(id: number) {
-    const response = await fetch(`${API_BASE}/architectures/${id}/cost`);
+  static async getCost(target: number | Architecture) {
+    let response: Response;
+    if (typeof target === 'number') {
+      response = await fetch(`${API_BASE}/architectures/${target}/cost`);
+    } else {
+      response = await fetch(`${API_BASE}/architectures/cost`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(target),
+      });
+    }
     if (!response.ok) throw new Error('Failed to estimate cost');
     return response.json();
   }
@@ -153,7 +171,11 @@ export class ArchitectureService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!response.ok) throw new Error('Failed to create deployment');
+    if (!response.ok) {
+      const err = await response.json().catch(() => null);
+      const msg = (err && (err.detail || err.error || err.message)) || 'Failed to create deployment';
+      throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
     return response.json();
   }
 
@@ -177,6 +199,16 @@ export class ArchitectureService {
     }
     const data = await response.json();
     return { ok: true, ...data };
+  }
+
+  static downloadTerraformZip(deploymentId: number) {
+    const url = `${API_BASE}/deployments/${deploymentId}/download-terraform`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `terraform-deployment-${deploymentId}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   }
 
   static async runSecurityScan(deploymentId: number) {

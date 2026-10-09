@@ -93,6 +93,13 @@ def export_architecture(architecture_id: int, db: Session = Depends(get_db)):
 
 # --- Validation ---
 
+@router.post("/architectures/validate")
+def validate_architecture_direct(payload: ArchitectureSchema):
+    """Run deterministic validation rules directly on provided architecture schema without creating or modifying a database record."""
+    from app.validation import engine as val_engine
+    return val_engine.validate(payload)
+
+
 @router.post("/architectures/{architecture_id}/validate")
 def validate_architecture(architecture_id: int, db: Session = Depends(get_db)):
     """Run deterministic validation rules. AI is NOT involved."""
@@ -116,6 +123,13 @@ def get_validation(architecture_id: int, db: Session = Depends(get_db)):
 
 
 # --- Cost Estimation ---
+
+@router.post("/architectures/cost")
+def estimate_cost_direct(payload: ArchitectureSchema):
+    """Deterministic cost estimate for provided architecture schema without requiring a saved record."""
+    from app.cost import engine as cost_engine
+    return cost_engine.estimate(payload)
+
 
 @router.get("/architectures/{architecture_id}/cost")
 def estimate_cost(architecture_id: int, db: Session = Depends(get_db)):

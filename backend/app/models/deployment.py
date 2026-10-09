@@ -38,8 +38,16 @@ class Deployment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     architecture_id = Column(Integer, ForeignKey("architectures.id", ondelete="CASCADE"), nullable=False, index=True)
-    mode = Column(SQLEnum(DeploymentMode), nullable=False, default=DeploymentMode.GENERATE_ONLY)
-    status = Column(SQLEnum(DeploymentStatus), nullable=False, default=DeploymentStatus.QUEUED)
+    mode = Column(
+        SQLEnum(DeploymentMode, values_callable=lambda x: [e.value for e in x], name="deploymentmode", create_type=False),
+        nullable=False,
+        default=DeploymentMode.GENERATE_ONLY,
+    )
+    status = Column(
+        SQLEnum(DeploymentStatus, values_callable=lambda x: [e.value for e in x], name="deploymentstatus", create_type=False),
+        nullable=False,
+        default=DeploymentStatus.QUEUED,
+    )
     
     # Application deployment metadata (if applicable)
     application_name = Column(String(255), nullable=True)
@@ -49,7 +57,11 @@ class Deployment(Base):
     terraform_generation_id = Column(Integer, ForeignKey("terraform_generations.id"), nullable=True)
     
     # Plan and approval
-    approval_status = Column(SQLEnum(ApprovalStatus), nullable=False, default=ApprovalStatus.PENDING)
+    approval_status = Column(
+        SQLEnum(ApprovalStatus, values_callable=lambda x: [e.value for e in x], name="approvalstatus", create_type=False),
+        nullable=False,
+        default=ApprovalStatus.PENDING,
+    )
     plan_summary = Column(JSON, nullable=True)  # { "to_create": N, "to_modify": N, "to_destroy": N }
     
     # Execution details
@@ -63,8 +75,8 @@ class Deployment(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     # Relationships
-    architecture = relationship("Architecture", backref="deployments")
-    terraform_generation = relationship("TerraformGeneration", backref="deployments")
+    architecture = relationship("Architecture", back_populates="deployments", foreign_keys=[architecture_id])
+    terraform_generation = relationship("TerraformGeneration", backref="deployments", foreign_keys=[terraform_generation_id])
     approvals = relationship("DeploymentApproval", backref="deployment", cascade="all, delete-orphan")
     audit_logs = relationship("AuditLog", backref="deployment", cascade="all, delete-orphan")
 
@@ -90,7 +102,7 @@ class TerraformGeneration(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships
-    architecture = relationship("Architecture", backref="terraform_generations")
+    architecture = relationship("Architecture", back_populates="terraform_generations", foreign_keys=[architecture_id])
 
 
 class DeploymentApproval(Base):
@@ -100,7 +112,10 @@ class DeploymentApproval(Base):
     id = Column(Integer, primary_key=True, index=True)
     deployment_id = Column(Integer, ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False, index=True)
     
-    status = Column(SQLEnum(ApprovalStatus), nullable=False)
+    status = Column(
+        SQLEnum(ApprovalStatus, values_callable=lambda x: [e.value for e in x], name="approvalstatus", create_type=False),
+        nullable=False,
+    )
     reason = Column(Text, nullable=True)  # Why approved/rejected
     
     # Override flag for Checkov findings

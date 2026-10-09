@@ -43,3 +43,7 @@ vite.config.js
 # OS
 .DS_Store
 Thumbs.db
+
+# Documentation & Reports
+PROJECT_LOG_BOOK_SHORT.md
+*.pdf

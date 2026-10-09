@@ -63,6 +63,39 @@ describe('ArchitectureService', () => {
     expect(result.architecture.provider).toBe('aws');
   });
 
+  it('validates architecture by id', async () => {
+    mockFetch({ valid: true, findings: [] });
+    const result = await ArchitectureService.validate(1);
+    expect(result.valid).toBe(true);
+    expect(fetch).toHaveBeenCalledWith('/api/architectures/1/validate', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('validates architecture directly by payload', async () => {
+    mockFetch({ valid: true, findings: [] });
+    const result = await ArchitectureService.validate(arch as any);
+    expect(result.valid).toBe(true);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/architectures/validate',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify(arch),
+      })
+    );
+  });
+
+  it('gets cost estimate by architecture payload', async () => {
+    mockFetch({ total_monthly_cost: 0, items: [] });
+    const result = await ArchitectureService.getCost(arch as any);
+    expect(result.total_monthly_cost).toBe(0);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/architectures/cost',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify(arch),
+      })
+    );
+  });
+
   it('throws on failed get', async () => {
     mockFetch({}, false);
     await expect(ArchitectureService.get(999)).rejects.toThrow('Failed to load architecture');
