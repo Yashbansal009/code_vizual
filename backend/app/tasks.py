@@ -12,6 +12,151 @@ import os
 from typing import Optional, Dict, Any
 
 
+import re
+
+
+def _patch_terraform_files(raw_files: Optional[Dict[str, str]], deployment: Any) -> Dict[str, str]:
+    """Patch stored terraform files to enforce Free Tier safe settings and fix deprecated versions."""
+    patched = {}
+    for fname, content in (raw_files or {}).items():
+        if fname == "main.tf" and content:
+            # Replace any medium/large/other non-micro RDS instance classes with db.t3.micro
+            content = re.sub(
+                r'(instance_class\s*=\s*)"db\.[a-z0-9]+\.(medium|large|xlarge|[0-9]+xlarge)"',
+                r'\1"db.t3.micro"',
+                content,
+            )
+            # PostgreSQL 16 does not support db.t2.micro; map db.t2.micro to db.t3.micro
+            if 'engine = "postgres"' in content or 'engine = "postgresql"' in content or 'engine            = "postgres"' in content:
+                content = re.sub(
+                    r'(instance_class\s*=\s*)"db\.t2\.micro"',
+                    r'\1"db.t3.micro"',
+                    content,
+                )
+            # Normalize PostgreSQL 16 minor versions (e.g., 16.1) to major version "16"
+            # AWS RDS deprecates old minor versions like 16.1 and fails with:
+            # "InvalidParameterCombination: Cannot find version 16.1 for postgres"
+            content = re.sub(
+                r'(engine_version\s*=\s*)"16(\.[0-9]+)?"',
+                r'\1"16"',
+                content,
+            )
+            # Prevent AWS resource name collisions:
+            # Replace static 'identifier = "rds-database"' with 'identifier_prefix = "rds-db-"'
+            content = re.sub(
+                r'identifier\s*=\s*"rds-database"',
+                'identifier_prefix   = "rds-db-"',
+                content,
+            )
+            # Replace static 'name = "load-balancer"' with 'name_prefix = "app-lb"'
+            content = re.sub(
+                r'name\s*=\s*"load-balancer"',
+                'name_prefix        = "app-lb"',
+                content,
+            )
+            # Replace static 'name = "load-balancer-tg..."' with 'name_prefix = "app-tg"'
+            content = re.sub(
+                r'name\s*=\s*"load-balancer-tg[^"]*"',
+                'name_prefix = "app-tg"',
+                content,
+            )
+            # Replace static 'name = "rds-subnet-group..."' with 'name_prefix = "rds-sng-"'
+            content = re.sub(
+                r'name\s*=\s*"rds-subnet-group[^"]*"',
+                'name_prefix = "rds-sng-"',
+                content,
+            )
+            # Ensure auto_minor_version_upgrade is true so AWS chooses supported minor versions
+            content = re.sub(
+                r'auto_minor_version_upgrade\s*=\s*false',
+                'auto_minor_version_upgrade  = true',
+                content,
+            )
+            # Also fix storage_type: gp2 is free-tier standard
+            content = re.sub(
+                r'(storage_type\s*=\s*)"gp3"',
+                r'\1"gp2"',
+                content,
+            )
+            # Remove storage_encrypted = true (not supported on free tier)
+            content = re.sub(
+                r'\n\s*storage_encrypted\s*=\s*true\n',
+                '\n  storage_encrypted = false\n',
+                content,
+            )
+            # Ensure RDS DB subnet group exists to prevent 'InvalidSubnet: No default subnet detected in VPC'
+            if 'resource "aws_db_instance"' in content:
+                arch_id = getattr(deployment, "architecture_id", None)
+                if 'aws_db_subnet_group' not in content:
+                    subnet_grp = f'''# --- RDS DB Subnet Group Auto-Provisioned ---
+resource "aws_db_subnet_group" "rds_subnet_group" {{
+  name_prefix = "rds-sng-"
+  description = "DB subnet group for RDS database"
+  subnet_ids  = [aws_subnet.main.id, aws_subnet.subnet_b.id]
+
+  tags = {{
+    Name        = "rds-subnet-group"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }}
+}}
+
+'''
+                    content = re.sub(
+                        r'(resource\s+"aws_db_instance")',
+                        subnet_grp + r'\1',
+                        content,
+                        count=1,
+                    )
+                if 'db_subnet_group_name' not in content:
+                    content = re.sub(
+                        r'(resource\s+"aws_db_instance"\s+"[^"]+"\s*\{)',
+                        r'\1\n  db_subnet_group_name = aws_db_subnet_group.rds_subnet_group.name',
+                        content,
+                    )
+                if 'ignore_changes' not in content:
+                    content = re.sub(
+                        r'(resource\s+"aws_db_instance"\s+"[^"]+"\s*\{[\s\S]*?)(\n\})',
+                        r'\1\n  lifecycle {\n    ignore_changes = [\n      engine_version,\n    ]\n  }\2',
+                        content,
+                    )
+        patched[fname] = content
+    return patched
+
+
+def _prepare_deployment_dir(executor: TerraformExecutor, db: Any, deployment: Any, deployment_id: int, patched_files: Dict[str, str]) -> str:
+    """Write terraform files and inherit existing tfstate from previous deployments of the same architecture."""
+    import shutil
+    deploy_dir = executor.ensure_working_directory(deployment_id)
+
+    # Inherit existing terraform.tfstate from previous deployments of the same architecture
+    arch_id = getattr(deployment, "architecture_id", None)
+    new_state_file = os.path.join(deploy_dir, "terraform.tfstate")
+    if arch_id and not os.path.exists(new_state_file):
+        prev_deps = DeploymentService.list_for_architecture(db, arch_id)
+        for prev in prev_deps:
+            if prev.id != deployment_id:
+                prev_state = os.path.join(executor.working_dir, str(prev.id), "terraform.tfstate")
+                if os.path.exists(prev_state) and os.path.getsize(prev_state) > 0:
+                    shutil.copy2(prev_state, new_state_file)
+                    # Also inherit .terraform directory to avoid re-downloading providers
+                    prev_tf_dir = os.path.join(executor.working_dir, str(prev.id), ".terraform")
+                    new_tf_dir = os.path.join(deploy_dir, ".terraform")
+                    if os.path.exists(prev_tf_dir) and not os.path.exists(new_tf_dir):
+                        try:
+                            shutil.copytree(prev_tf_dir, new_tf_dir)
+                        except Exception:
+                            pass
+                    break
+
+    for filename, content in patched_files.items():
+        filepath = os.path.join(deploy_dir, filename)
+        with open(filepath, "w") as f:
+            f.write(content)
+
+    return deploy_dir
+
+
 @app.task(bind=True, name="app.tasks.run_terraform_plan")
 def run_terraform_plan(self, deployment_id: int, aws_env: Optional[Dict[str, str]] = None):
     """Celery task: Run terraform plan.
@@ -38,9 +183,12 @@ def run_terraform_plan(self, deployment_id: int, aws_env: Optional[Dict[str, str
             db.commit()
             return {"ok": False, "error": error}
 
-        # Write terraform files
+        # Write terraform files with free-tier and engine version patches
         executor = TerraformExecutor()
-        terraform_dir = executor.write_terraform_files(deployment_id, terraform_gen.terraform_files)
+        patched_files = _patch_terraform_files(terraform_gen.terraform_files, deployment)
+        terraform_gen.terraform_files = patched_files
+        db.commit()
+        terraform_dir = _prepare_deployment_dir(executor, db, deployment, deployment_id, patched_files)
 
         # Run terraform plan
         success, plan_result = executor.plan(deployment_id, aws_env=aws_env)
@@ -162,7 +310,10 @@ def run_terraform_apply(self, deployment_id: int, aws_env: Optional[Dict[str, st
 
         # Write terraform files
         executor = TerraformExecutor()
-        terraform_dir = executor.write_terraform_files(deployment_id, terraform_gen.terraform_files)
+        patched_files = _patch_terraform_files(terraform_gen.terraform_files, deployment)
+        terraform_gen.terraform_files = patched_files
+        db.commit()
+        terraform_dir = _prepare_deployment_dir(executor, db, deployment, deployment_id, patched_files)
 
         # Run terraform apply (with auto-approve since we already got explicit approval)
         success, apply_result = executor.apply(deployment_id, aws_env=aws_env, auto_approve=True)

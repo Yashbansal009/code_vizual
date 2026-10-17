@@ -16,7 +16,14 @@ def estimate(architecture: ArchitectureSchema) -> CostEstimate:
     region = architecture.region
     resource_estimates: List[ResourceCostEstimate] = []
 
-    for resource in architecture.resources:
+    seen_ids = set()
+    unique_resources = []
+    for r in architecture.resources:
+        if r.id not in seen_ids:
+            seen_ids.add(r.id)
+            unique_resources.append(r)
+
+    for resource in unique_resources:
         rtype = resource.provider_type
         props = resource.properties or {}
         cost = 0.0

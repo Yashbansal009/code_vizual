@@ -28,9 +28,11 @@ class ConnectionSchema(BaseModel):
 
 
 class ApplicationMetadata(BaseModel):
-    """Optional Phase 2 extension — application container image metadata."""
+    """Optional application deployment metadata (container image or git repository)."""
     name: str
-    container_image: Optional[str] = None  # e.g. 123456789012.dkr.ecr.ap-south-1.amazonaws.com/demo:v1
+    container_image: Optional[str] = None  # e.g. nginx:alpine or 123456789012.dkr.ecr.ap-south-1.amazonaws.com/demo:v1
+    git_repo: Optional[str] = None         # e.g. https://github.com/example/my-app.git
+    app_port: Optional[int] = 80
 
 
 class ArchitectureSchema(BaseModel):

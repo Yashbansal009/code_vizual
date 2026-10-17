@@ -84,4 +84,31 @@ describe('ResourceNode', () => {
     expect(screen.getByText('ec2.amazonaws.com')).toBeInTheDocument();
     expect(screen.queryByText('192.168.1.100')).not.toBeInTheDocument();
   });
+
+  it('renders application source badge when configured', () => {
+    render(
+      <ReactFlowProvider>
+        <ResourceNode
+          {...({
+            id: 'ec2-app',
+            type: 'resourceNode',
+            data: {
+              label: 'App Server',
+              type: 'compute',
+              providerType: 'aws_instance',
+              properties: { instance_type: 't3.medium', docker_image: 'nginx:alpine' },
+              onDelete: () => {},
+            },
+            selected: false,
+            isConnectable: true,
+            xPos: 0,
+            yPos: 0,
+            zIndex: 0,
+            dragging: false,
+          } as any)}
+        />
+      </ReactFlowProvider>
+    );
+    expect(screen.getByText('nginx:alpine')).toBeInTheDocument();
+  });
 });

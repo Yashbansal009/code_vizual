@@ -14,7 +14,7 @@ from typing import Optional
 
 from app.schemas.architecture import ArchitectureSchema
 from app.terraform.schemas import TerraformFiles, TerraformResult
-from app.terraform.aws_resources import RESOURCE_GENERATORS, UNSUPPORTED_TYPES
+from app.terraform.aws_resources import RESOURCE_GENERATORS, UNSUPPORTED_TYPES, _resource_name
 
 
 def _generate_providers_tf(architecture: ArchitectureSchema) -> str:
@@ -55,24 +55,40 @@ def _generate_variables_tf(architecture: ArchitectureSchema) -> str:
         for r in architecture.resources
     )
 
-    db_vars = '''
-variable "db_name" {
+    db_username_val = "dbadmin"
+    db_password_val = "Passw0rd123!Secure"
+    db_name_val = "appdb"
+    for r in architecture.resources:
+        if r.provider_type in {"aws_rds_instance", "aws_db_instance"}:
+            rprops = getattr(r, "properties", {}) or {}
+            if rprops.get("username") or rprops.get("db_username"):
+                db_username_val = str(rprops.get("username") or rprops.get("db_username"))
+            if rprops.get("password") or rprops.get("db_password"):
+                db_password_val = str(rprops.get("password") or rprops.get("db_password"))
+            if rprops.get("database_name") or rprops.get("db_name"):
+                db_name_val = str(rprops.get("database_name") or rprops.get("db_name"))
+            break
+
+    db_vars = f'''
+variable "db_name" {{
   description = "Database name"
   type        = string
-  default     = "appdb"
-}
+  default     = "{db_name_val}"
+}}
 
-variable "db_username" {
+variable "db_username" {{
   description = "Database master username"
   type        = string
+  default     = "{db_username_val}"
   sensitive   = true
-}
+}}
 
-variable "db_password" {
+variable "db_password" {{
   description = "Database master password"
   type        = string
+  default     = "{db_password_val}"
   sensitive   = true
-}
+}}
 ''' if has_db else ""
 
     ami_var = '''
@@ -110,41 +126,118 @@ variable "environment" {{
 
 def _generate_outputs_tf(architecture: ArchitectureSchema) -> str:
     outputs = []
+    has_app_url = False
+    seen_ids = set()
+    seen_output_names = set()
+
+    def add_output(out_name: str, block: str):
+        if out_name not in seen_output_names:
+            seen_output_names.add(out_name)
+            outputs.append(block)
+
     for resource in architecture.resources:
+        if resource.id in seen_ids:
+            continue
+        seen_ids.add(resource.id)
+
         rtype = resource.provider_type
         rname = resource.name.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
 
         if rtype == "aws_vpc":
-            outputs.append(f'''
+            add_output(f"{rname}_id", f'''
 output "{rname}_id" {{
   description = "VPC ID"
   value       = aws_vpc.{rname}.id
 }}''')
         elif rtype == "aws_lb":
-            outputs.append(f'''
+            add_output(f"{rname}_dns", f'''
 output "{rname}_dns" {{
   description = "Load Balancer DNS name"
   value       = aws_lb.{rname}.dns_name
 }}''')
+            if not has_app_url:
+                rprops = getattr(resource, "properties", {}) or {}
+                if isinstance(rprops, dict):
+                    scheme = "https" if str(rprops.get("protocol", "")).upper() == "HTTPS" or rprops.get("port") == 443 else "http"
+                else:
+                    scheme = "http"
+                add_output("application_url", f'''
+output "application_url" {{
+  description = "Application Live Endpoint"
+  value       = "{scheme}://${{aws_lb.{rname}.dns_name}}"
+}}''')
+                has_app_url = True
+        elif rtype == "aws_instance":
+            add_output(f"{rname}_public_ip", f'''
+output "{rname}_public_ip" {{
+  description = "EC2 instance public IP"
+  value       = aws_instance.{rname}.public_ip
+}}''')
+            if not has_app_url:
+                add_output("application_url", f'''
+output "application_url" {{
+  description = "Application Live Endpoint"
+  value       = "http://${{aws_instance.{rname}.public_ip}}"
+}}''')
+                has_app_url = True
+        elif rtype == "aws_autoscaling_group":
+            add_output(f"{rname}_asg_name", f'''
+output "{rname}_asg_name" {{
+  description = "Auto Scaling Group Name"
+  value       = aws_autoscaling_group.{rname}.name
+}}''')
+        elif rtype == "aws_lambda_function":
+            add_output(f"{rname}_arn", f'''
+output "{rname}_arn" {{
+  description = "Lambda Function ARN"
+  value       = aws_lambda_function.{rname}.arn
+}}''')
+            if resource.properties and (resource.properties.get("enable_function_url") or resource.properties.get("deploy_app") or resource.properties.get("public_url")):
+                add_output(f"{rname}_url", f'''
+output "{rname}_url" {{
+  description = "Lambda Function Public HTTP Endpoint"
+  value       = aws_lambda_function_url.{rname}_url.function_url
+}}''')
+                if not has_app_url:
+                    add_output("application_url", f'''
+output "application_url" {{
+  description = "Application Live Endpoint"
+  value       = aws_lambda_function_url.{rname}_url.function_url
+}}''')
+                    has_app_url = True
         elif rtype == "aws_s3_bucket":
-            outputs.append(f'''
+            add_output(f"{rname}_bucket", f'''
 output "{rname}_bucket" {{
   description = "S3 bucket name"
   value       = aws_s3_bucket.{rname}.bucket
 }}''')
+            if resource.properties and (resource.properties.get("website_hosting") or resource.properties.get("deploy_frontend")):
+                add_output(f"{rname}_website_endpoint", f'''
+output "{rname}_website_endpoint" {{
+  description = "S3 Bucket Website Endpoint"
+  value       = aws_s3_bucket_website_configuration.{rname}_website.website_endpoint
+}}''')
+                if not has_app_url:
+                    add_output("application_url", f'''
+output "application_url" {{
+  description = "Application Live Endpoint"
+  value       = "http://${{aws_s3_bucket_website_configuration.{rname}_website.website_endpoint}}"
+}}''')
+                    has_app_url = True
         elif rtype in ("aws_rds_instance", "aws_db_instance"):
-            outputs.append(f'''
+            add_output(f"{rname}_endpoint", f'''
 output "{rname}_endpoint" {{
   description = "RDS endpoint"
   value       = aws_db_instance.{rname}.endpoint
   sensitive   = true
 }}''')
+
     if not outputs:
         return '# No outputs defined\n'
     return "\n".join(outputs) + "\n"
 
 
-def _generate_main_tf(architecture: ArchitectureSchema) -> str:
+def _generate_main_tf(architecture: ArchitectureSchema, arch_id: Optional[int] = None) -> str:
     """Generate main.tf with all resource blocks."""
     lines = [f'# Generated by Cloud Vizual — Phase 2']
     lines.append(f'# Provider: {architecture.provider}  Region: {architecture.region}')
@@ -152,28 +245,361 @@ def _generate_main_tf(architecture: ArchitectureSchema) -> str:
         lines.append(f'# Application: {architecture.application.name}')
     lines.append('')
 
+    # Auto-provision base VPC / Subnets if architecture has compute/network resources but no explicit VPC/subnets
+    provider_types = {r.provider_type for r in architecture.resources}
+    needs_network = bool(provider_types & {
+        "aws_instance", "aws_autoscaling_group", "aws_lb",
+        "aws_rds_instance", "aws_db_instance", "aws_security_group", "aws_subnet"
+    })
+    has_custom_vpc = "aws_vpc" in provider_types
+    has_custom_subnet = "aws_subnet" in provider_types
+
+    if needs_network and not has_custom_vpc:
+        lines.append('''# --- Base VPC Auto-Provisioned ---
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+  enable_dns_support   = true
+
+  tags = {
+    Name        = "main-vpc"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+}
+''')
+
+    if needs_network and not has_custom_subnet:
+        lines.append('''# --- Base Subnets & Routing Auto-Provisioned ---
+resource "aws_subnet" "main" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = "10.0.1.0/24"
+  availability_zone       = "${var.aws_region}a"
+  map_public_ip_on_launch = true
+
+  tags = {
+    Name        = "main-subnet-a"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_subnet" "subnet_b" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = "10.0.2.0/24"
+  availability_zone       = "${var.aws_region}b"
+  map_public_ip_on_launch = true
+
+  tags = {
+    Name        = "main-subnet-b"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_internet_gateway" "main_gw" {
+  vpc_id = aws_vpc.main.id
+
+  tags = {
+    Name        = "main-igw"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_route_table" "main_rt" {
+  vpc_id = aws_vpc.main.id
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.main_gw.id
+  }
+
+  tags = {
+    Name        = "main-rt"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_route_table_association" "main_assoc_a" {
+  subnet_id      = aws_subnet.main.id
+  route_table_id = aws_route_table.main_rt.id
+}
+
+resource "aws_route_table_association" "main_assoc_b" {
+  subnet_id      = aws_subnet.subnet_b.id
+  route_table_id = aws_route_table.main_rt.id
+}
+''')
+
+    if bool(provider_types & {"aws_rds_instance", "aws_db_instance"}):
+        subnet_group_suffix = f"-{arch_id}" if arch_id is not None else ""
+        lines.append(f'''# --- RDS DB Subnet Group Auto-Provisioned ---
+resource "aws_db_subnet_group" "rds_subnet_group" {{
+  name_prefix = "rds-sng-"
+  description = "DB subnet group for RDS database"
+  subnet_ids  = [aws_subnet.main.id, aws_subnet.subnet_b.id]
+
+  tags = {{
+    Name        = "rds-subnet-group"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }}
+}}
+''')
+
+    # Auto-provision EC2 security group if EC2 or ASG is present
+    has_ec2_or_asg = bool(provider_types & {"aws_instance", "aws_autoscaling_group"})
+    has_lb = "aws_lb" in provider_types
+    has_custom_sg = "aws_security_group" in provider_types
+
+    if has_ec2_or_asg and not has_custom_sg:
+        lines.append('''# --- EC2 Security Group Auto-Provisioned ---
+resource "aws_security_group" "ec2_sg" {
+  name_prefix = "ec2-sg-"
+  description = "Allow HTTP, HTTPS, and SSH inbound traffic"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "SSH"
+  }
+
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTP"
+  }
+
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTPS"
+  }
+
+  ingress {
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "App port 8080"
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Allow all outbound"
+  }
+
+  tags = {
+    Name        = "ec2-security-group"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+''')
+
+    if has_lb and not has_custom_sg:
+        lines.append('''# --- Load Balancer Security Group Auto-Provisioned ---
+resource "aws_security_group" "lb_sg" {
+  name_prefix = "lb-sg-"
+  description = "Allow HTTP and HTTPS inbound for load balancer"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTP"
+  }
+
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTPS"
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Allow all outbound"
+  }
+
+  tags = {
+    Name        = "lb-security-group"
+    Environment = var.environment
+    ManagedBy   = "terraform"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+''')
+
+    if has_ec2_or_asg:
+        lines.append('''# --- Dynamic Amazon Linux AMI (Region Agnostic) ---
+data "aws_ami" "amazon_linux" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-*-kernel-6.1-x86_64", "amzn2-ami-hvm-*-x86_64-gp2"]
+  }
+}
+''')
+
     unsupported = []
+    seen_ids = set()
+    seen_type_names = set()
+
     for resource in architecture.resources:
+        if resource.id in seen_ids:
+            continue
+        seen_ids.add(resource.id)
+
+        # Ensure name is unique per provider type
+        base_name = resource.name or "resource"
+        name = base_name
+        counter = 2
+        while (resource.provider_type, name) in seen_type_names:
+            name = f"{base_name}_{counter}"
+            counter += 1
+        seen_type_names.add((resource.provider_type, name))
+
         r_dict = {
             "id": resource.id,
-            "name": resource.name,
+            "name": name,
             "type": resource.type,
             "provider_type": resource.provider_type,
-            "properties": resource.properties or {},
+            "properties": dict(resource.properties or {}),
         }
+
+        # If architecture has application metadata and resource doesn't specify one, propagate it
+        if (
+            resource.provider_type in ("aws_instance", "aws_autoscaling_group")
+            and architecture.application
+            and not r_dict["properties"].get("docker_image")
+            and not r_dict["properties"].get("container_image")
+            and not r_dict["properties"].get("git_repo")
+            and not r_dict["properties"].get("user_data")
+        ):
+            if architecture.application.container_image:
+                r_dict["properties"]["container_image"] = architecture.application.container_image
+            if architecture.application.git_repo:
+                r_dict["properties"]["git_repo"] = architecture.application.git_repo
+            if architecture.application.app_port:
+                r_dict["properties"]["app_port"] = architecture.application.app_port
 
         if resource.provider_type in UNSUPPORTED_TYPES:
             unsupported.append(resource.provider_type)
-            lines.append(f'# NOTE: {resource.provider_type} ({resource.name}) is not yet supported for Terraform generation')
+            lines.append(f'# NOTE: {resource.provider_type} ({name}) is not yet supported for Terraform generation')
             continue
 
         generator = RESOURCE_GENERATORS.get(resource.provider_type)
         if generator:
-            lines.append(generator(r_dict))
+            import inspect
+            sig = inspect.signature(generator)
+            if 'arch_id' in sig.parameters:
+                lines.append(generator(r_dict, arch_id=arch_id))
+            else:
+                lines.append(generator(r_dict))
             lines.append('')
         else:
-            lines.append(f'# NOTE: Unsupported resource type: {resource.provider_type} ({resource.name})')
+            lines.append(f'# NOTE: Unsupported resource type: {resource.provider_type} ({name})')
             lines.append('')
+
+    # --- Target Group Attachments (Connect EC2 / ASG to Load Balancer) ---
+    res_by_id = {r.id: r for r in architecture.resources}
+    lb_resources = [r for r in architecture.resources if r.provider_type == "aws_lb"]
+    ec2_resources = [r for r in architecture.resources if r.provider_type == "aws_instance"]
+    asg_resources = [r for r in architecture.resources if r.provider_type == "aws_autoscaling_group"]
+    attached_pairs = set()
+
+    for conn in architecture.connections:
+        from_r = res_by_id.get(conn.from_)
+        to_r = res_by_id.get(conn.to)
+        if not from_r or not to_r:
+            continue
+
+        if from_r.provider_type == "aws_lb" and to_r.provider_type == "aws_instance":
+            lb, ec2 = from_r, to_r
+        elif from_r.provider_type == "aws_instance" and to_r.provider_type == "aws_lb":
+            lb, ec2 = to_r, from_r
+        else:
+            lb, ec2 = None, None
+
+        if lb and ec2:
+            lb_name = _resource_name(lb.name)
+            ec2_name = _resource_name(ec2.name)
+            pair_key = (lb_name, ec2_name)
+            if pair_key not in attached_pairs:
+                attached_pairs.add(pair_key)
+                rprops = getattr(ec2, "properties", {}) or {}
+                tport = int(rprops.get("app_port") or rprops.get("port") or 80)
+                lines.append(f'''# --- Target Group Attachment ({lb.name} -> {ec2.name}) ---
+resource "aws_lb_target_group_attachment" "{lb_name}_{ec2_name}" {{
+  target_group_arn = aws_lb_target_group.{lb_name}_tg.arn
+  target_id        = aws_instance.{ec2_name}.id
+  port             = {tport}
+}}
+''')
+
+        if from_r.provider_type == "aws_lb" and to_r.provider_type == "aws_autoscaling_group":
+            lb, asg = from_r, to_r
+        elif from_r.provider_type == "aws_autoscaling_group" and to_r.provider_type == "aws_lb":
+            lb, asg = to_r, from_r
+        else:
+            lb, asg = None, None
+
+        if lb and asg:
+            lb_name = _resource_name(lb.name)
+            asg_name = _resource_name(asg.name)
+            pair_key = (lb_name, asg_name)
+            if pair_key not in attached_pairs:
+                attached_pairs.add(pair_key)
+                lines.append(f'''# --- ASG Target Group Attachment ({lb.name} -> {asg.name}) ---
+resource "aws_autoscaling_attachment" "{asg_name}_tg_attachment" {{
+  autoscaling_group_name = aws_autoscaling_group.{asg_name}.id
+  lb_target_group_arn   = aws_lb_target_group.{lb_name}_tg.arn
+}}
+''')
+
+    # Fallback auto-attachment if 1 LB and 1 EC2 exist and not explicitly connected
+    if len(lb_resources) == 1 and len(ec2_resources) == 1 and not attached_pairs:
+        lb = lb_resources[0]
+        ec2 = ec2_resources[0]
+        lb_name = _resource_name(lb.name)
+        ec2_name = _resource_name(ec2.name)
+        rprops = getattr(ec2, "properties", {}) or {}
+        tport = int(rprops.get("app_port") or rprops.get("port") or 80)
+        lines.append(f'''# --- Target Group Attachment ({lb.name} -> {ec2.name}) ---
+resource "aws_lb_target_group_attachment" "{lb_name}_{ec2_name}" {{
+  target_group_arn = aws_lb_target_group.{lb_name}_tg.arn
+  target_id        = aws_instance.{ec2_name}.id
+  port             = {tport}
+}}
+''')
 
     return "\n".join(lines)
 
@@ -182,7 +608,7 @@ def generate(architecture: ArchitectureSchema, architecture_id: Optional[int] = 
     """Generate Terraform files from an architecture. Deterministic."""
     try:
         files = TerraformFiles(
-            main_tf=_generate_main_tf(architecture),
+            main_tf=_generate_main_tf(architecture, arch_id=architecture_id),
             variables_tf=_generate_variables_tf(architecture),
             outputs_tf=_generate_outputs_tf(architecture),
             providers_tf=_generate_providers_tf(architecture),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useMemo, useState } from 'react';
-import ReactFlow, { Background, Controls, MiniMap, addEdge, reconnectEdge, useEdgesState, useNodesState } from 'reactflow';
+import ReactFlow, { Background, Controls, MiniMap, addEdge, reconnectEdge, useEdgesState, useNodesState, ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
 import './styles.css';
 import { ArchitectureService, AIService, ProjectService } from './services/api';
@@ -41,15 +41,15 @@ const getNodeIcon = (type: string, providerType?: string) => {
 const getDefaultProperties = (providerType: string): Record<string, any> => {
   switch (providerType) {
     case 'aws_instance':
-      return { instance_type: 't3.medium', ami: 'ami-0c55b159cbfafe1f0' };
+      return { instance_type: 't3.micro', ami: 'ami-0c55b159cbfafe1f0' };
     case 'aws_lambda_function':
       return { runtime: 'python3.12', handler: 'lambda_function.lambda_handler', memory_size: 128 };
     case 'aws_autoscaling_group':
-      return { instance_type: 't3.medium', min_size: 1, max_size: 3, desired_capacity: 2 };
+      return { instance_type: 't3.micro', min_size: 1, max_size: 3, desired_capacity: 2 };
     case 'aws_s3_bucket':
       return { versioning: 'Enabled', encryption: 'AES256' };
     case 'aws_rds_instance':
-      return { engine: 'postgres', instance_class: 'db.t3.medium', allocated_storage: 20, engine_version: '16.1' };
+      return { engine: 'postgres', instance_class: 'db.t3.micro', allocated_storage: 20, engine_version: '16' };
     case 'aws_vpc':
       return { cidr_block: '10.0.0.0/16', enable_dns: true };
     case 'aws_subnet':
@@ -178,7 +178,8 @@ export function App() {
   const [architectures, setArchitectures] = useState<any[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>('ec2-1');
   const [activeTab, setActiveTab] = useState<ResourceCategory>('Compute');
-  const reactFlowRef = useRef<any>(null);
+  const reactFlowWrapper = useRef<HTMLDivElement>(null);
+  const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null);
 
   // Phase 2 state
   const [lastSavedId, setLastSavedId] = useState<number | null>(null);
@@ -239,6 +240,68 @@ export function App() {
     [resourceOptions, activeTab]
   );
 
+  const onDragStart = (event: React.DragEvent, resource: ResourceOption) => {
+    event.dataTransfer.setData('application/reactflow', JSON.stringify(resource));
+    event.dataTransfer.effectAllowed = 'move';
+  };
+
+  const onDragOver = useCallback((event: React.DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  }, []);
+
+  const onDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+
+      const rawData = event.dataTransfer.getData('application/reactflow');
+      if (!rawData) return;
+
+      try {
+        const resource: ResourceOption = JSON.parse(rawData);
+        const reactFlowBounds = reactFlowWrapper.current?.getBoundingClientRect();
+
+        let position = { x: 250, y: 150 };
+        if (reactFlowInstance && reactFlowBounds) {
+          position = reactFlowInstance.project({
+            x: event.clientX - reactFlowBounds.left,
+            y: event.clientY - reactFlowBounds.top,
+          });
+        } else if (reactFlowBounds) {
+          position = {
+            x: Math.max(20, event.clientX - reactFlowBounds.left - 100),
+            y: Math.max(20, event.clientY - reactFlowBounds.top - 40),
+          };
+        }
+
+        pushSnapshot(nodes, edges);
+        const newNodeId = `${resource.id}-${Date.now()}`;
+        const newNode = {
+          id: newNodeId,
+          type: 'resourceNode',
+          position,
+          data: {
+            label: resource.label.toLowerCase().replace(/\s+/g, '-'),
+            type: resource.type,
+            providerType: resource.providerType,
+            properties: getDefaultProperties(resource.providerType),
+            onDelete: () => {
+              pushSnapshot(nodes, edges);
+              setNodes((current) => current.filter((node) => node.id !== newNodeId));
+            },
+          } as ResourceNodeData,
+        };
+
+        setNodes((current) => [...current, newNode]);
+        setSelectedNodeId(newNodeId);
+        setStatus(`Added ${resource.label}`);
+      } catch (err) {
+        console.error('Error handling drop on canvas:', err);
+      }
+    },
+    [reactFlowInstance, nodes, edges, pushSnapshot]
+  );
+
   const addResource = (resource: ResourceOption) => {
     pushSnapshot(nodes, edges);
     const newNodeId = `${resource.id}-${Date.now()}`;
@@ -259,6 +322,7 @@ export function App() {
     };
     setNodes((current) => [...current, newNode]);
     setSelectedNodeId(newNodeId);
+    setStatus(`Added ${resource.label}`);
   };
 
   const handleUndo = useCallback(() => {
@@ -281,25 +345,29 @@ export function App() {
     setStatus('Redo');
   }, [nodes, edges]);
 
-  const buildCurrentArchitecture = (): Architecture => ({
-    version: '1.0',
-    provider,
-    region,
-    resources: nodes.map((node) => ({
-      id: node.id,
-      type: node.data.type,
-      provider_type: node.data.providerType,
-      name: node.data.label,
-      properties: node.data.properties ?? {},
-      position: node.position,
-    })),
-    connections: edges.map((edge) => ({
-      id: edge.id,
-      from: edge.source,
-      to: edge.target,
-      relationship: 'contains',
-    })),
-  });
+  const buildCurrentArchitecture = (): Architecture => {
+    const uniqueNodes = Array.from(new Map(nodes.map((n) => [n.id, n])).values());
+    const uniqueEdges = Array.from(new Map(edges.map((e) => [e.id, e])).values());
+    return {
+      version: '1.0',
+      provider,
+      region,
+      resources: uniqueNodes.map((node) => ({
+        id: node.id,
+        type: node.data.type,
+        provider_type: node.data.providerType,
+        name: node.data.label,
+        properties: node.data.properties ?? {},
+        position: node.position,
+      })),
+      connections: uniqueEdges.map((edge) => ({
+        id: edge.id,
+        from: edge.source,
+        to: edge.target,
+        relationship: 'contains',
+      })),
+    };
+  };
 
   const handleSave = async (): Promise<number | null> => {
     const architecture = buildCurrentArchitecture();
@@ -341,21 +409,28 @@ export function App() {
     return await handleSave();
   };
 
+  const [realtimeValidation, setRealtimeValidation] = useState(true);
+
+  // Real-time automatic background validation on canvas changes
+  useEffect(() => {
+    if (!realtimeValidation || nodes.length === 0) return;
+    const timer = setTimeout(async () => {
+      try {
+        const arch = buildCurrentArchitecture();
+        const res = await ArchitectureService.validate(arch);
+        setValidationResult(res);
+      } catch {
+        // Silently skip if backend is offline
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [nodes, edges, provider, region, realtimeValidation]);
+
   const handleValidate = async () => {
     setPhase2Loading(true); setPhase2Error(null);
     try {
       const architecture = buildCurrentArchitecture();
-      let res;
-      try {
-        // Validate directly using current canvas architecture without creating or modifying database records
-        res = await ArchitectureService.validate(architecture);
-      } catch {
-        if (lastSavedId) {
-          res = await ArchitectureService.validate(lastSavedId);
-        } else {
-          throw new Error('Failed to validate architecture');
-        }
-      }
+      const res = await ArchitectureService.validate(architecture);
       setValidationResult(res);
       setPhase2Tab('validate');
       setPhase2Open(true);
@@ -367,18 +442,7 @@ export function App() {
     setPhase2Loading(true); setPhase2Error(null);
     try {
       const architecture = buildCurrentArchitecture();
-      let res;
-      try {
-        res = await ArchitectureService.getCost(architecture);
-      } catch {
-        if (lastSavedId) {
-          res = await ArchitectureService.getCost(lastSavedId);
-        } else {
-          const targetId = await ensureSavedId();
-          if (!targetId) { setPhase2Error('Could not save architecture to backend.'); return; }
-          res = await ArchitectureService.getCost(targetId);
-        }
-      }
+      const res = await ArchitectureService.getCost(architecture);
       setCostEstimate(res);
       setPhase2Tab('cost');
       setPhase2Open(true);
@@ -563,7 +627,7 @@ export function App() {
             label: 'prod-db-cluster',
             type: 'database',
             providerType: 'aws_rds_instance',
-            properties: { engine: 'postgres', instance_class: 'db.r6g.large', allocated_storage: 50 },
+            properties: { engine: 'postgres', instance_class: 'db.t3.micro', allocated_storage: 20 },
             onDelete: () => setNodes((current) => current.filter((n) => n.id !== 'rds-1')),
           } as ResourceNodeData,
         },
@@ -946,8 +1010,11 @@ export function App() {
                 return (
                   <div
                     key={resource.id}
+                    draggable
+                    onDragStart={(e) => onDragStart(e, resource)}
                     onClick={() => addResource(resource)}
-                    className="bg-card-panel border border-subtle rounded-md p-3 relative overflow-hidden group hover:border-border-active cursor-grab active:cursor-grabbing transition-all select-none"
+                    className="bg-card-panel border border-subtle rounded-md p-3 relative overflow-hidden group hover:border-border-active cursor-grab active:cursor-grabbing transition-all select-none hover:shadow-lg hover:border-primary/40"
+                    title="Drag onto canvas or click to add"
                   >
                     <div className={`absolute left-0 top-0 bottom-0 w-1 ${colorBar}`} />
                     <div className="flex items-start gap-3 pl-1">
@@ -958,7 +1025,7 @@ export function App() {
                         <div className="text-[13px] font-medium text-on-surface truncate">{resource.label}</div>
                         <div className="font-code-sm text-[11px] text-on-surface-variant mt-0.5 truncate">{resource.subLabel}</div>
                       </div>
-                      <div className="ml-auto opacity-0 group-hover:opacity-100 transition-opacity text-on-surface-variant">
+                      <div className="ml-auto opacity-60 group-hover:opacity-100 transition-opacity text-primary">
                         <span className="material-symbols-outlined text-[16px]">drag_indicator</span>
                       </div>
                     </div>
@@ -980,7 +1047,12 @@ export function App() {
         {/* CENTER CANVAS & WORKSPACE */}
         <main className="flex-1 flex flex-col relative overflow-hidden bg-canvas">
           {/* Canvas area */}
-          <div className="flex-1 relative w-full h-full overflow-hidden bg-dot-grid">
+          <div
+            ref={reactFlowWrapper}
+            onDragOver={onDragOver}
+            onDrop={onDrop}
+            className="flex-1 relative w-full h-full overflow-hidden bg-dot-grid"
+          >
             {/* Radial Glow */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-primary/5 rounded-full blur-[100px] pointer-events-none" />
             <div className="absolute top-4 left-4 font-metric-xl text-on-surface-variant opacity-10 pointer-events-none z-0">
@@ -1039,6 +1111,9 @@ export function App() {
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
+              onInit={setReactFlowInstance}
+              onDrop={onDrop}
+              onDragOver={onDragOver}
               proOptions={{ hideAttribution: true }}
               onConnect={(params) => { pushSnapshot(nodes, edges); setEdges((current) => addEdge({ ...params, animated: true }, current)); }}
               onReconnect={(oldEdge, newConnection) => setEdges((els) => reconnectEdge(oldEdge, newConnection, els))}
@@ -1488,31 +1563,103 @@ export function App() {
                 {/* 4. VALIDATE VIEW */}
                 {phase2Tab === 'validate' && (
                   <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                    {/* Real-time toolbar & Clear control */}
+                    <div className="flex items-center justify-between pb-2 border-b border-subtle">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setRealtimeValidation(!realtimeValidation)}
+                          className={`flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded border transition-all cursor-pointer ${
+                            realtimeValidation
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
+                              : 'bg-card-panel text-on-surface-variant border-subtle hover:border-primary'
+                          }`}
+                          title="Toggle automatic real-time validation on canvas edits"
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${realtimeValidation ? 'bg-emerald-400 animate-pulse' : 'bg-on-surface-variant'}`} />
+                          REAL-TIME: {realtimeValidation ? 'ACTIVE' : 'PAUSED'}
+                        </button>
+                        <span className="text-[11px] text-on-surface-variant hidden sm:inline">
+                          Updates live as you build
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={handleValidate}
+                          className="px-2.5 py-1 rounded bg-card-panel border border-subtle text-xs text-on-surface hover:border-primary hover:text-primary transition-colors flex items-center gap-1 cursor-pointer"
+                          title="Run fresh validation from current canvas"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">refresh</span> Re-validate
+                        </button>
+                        <button
+                          onClick={() => setValidationResult(null)}
+                          className="px-2.5 py-1 rounded bg-card-panel border border-subtle text-xs text-on-surface-variant hover:text-danger-ruby hover:border-danger-ruby/40 transition-colors flex items-center gap-1 cursor-pointer"
+                          title="Clear all validation findings"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">delete_sweep</span> Clear All
+                        </button>
+                      </div>
+                    </div>
+
                     {validationResult ? (
                       <>
-                        <div className="flex items-center gap-3 p-3 rounded-lg bg-card-panel border border-subtle">
-                          <span className={`material-symbols-outlined text-[20px] ${validationResult.valid ? 'text-success-emerald' : 'text-danger-ruby'}`}>
-                            {validationResult.valid ? 'check_circle' : 'cancel'}
-                          </span>
-                          <span className="text-xs font-semibold text-on-surface">
-                            {validationResult.valid ? 'Architecture configuration is valid and ready for IaC deployment.' : 'Validation errors detected.'}
-                          </span>
-                        </div>
-                        {validationResult.findings.map((f, idx) => (
-                          <div key={idx} className="p-3 rounded-lg bg-card-panel border border-subtle flex items-start gap-3">
-                            <span className={`material-symbols-outlined text-[18px] ${f.severity === 'error' ? 'text-danger-ruby' : 'text-warning-amber'}`}>
-                              {f.severity === 'error' ? 'error' : 'warning'}
+                        <div className="flex items-center justify-between p-3 rounded-lg bg-card-panel border border-subtle">
+                          <div className="flex items-center gap-3">
+                            <span className={`material-symbols-outlined text-[20px] ${validationResult.valid ? 'text-success-emerald' : 'text-danger-ruby'}`}>
+                              {validationResult.valid ? 'check_circle' : 'cancel'}
                             </span>
                             <div>
-                              <div className="text-xs font-medium text-on-surface">{f.title}</div>
-                              <div className="text-[11px] text-on-surface-variant mt-0.5">{f.description}</div>
+                              <span className="text-xs font-semibold text-on-surface">
+                                {validationResult.valid ? 'Architecture configuration is valid and ready for IaC deployment.' : 'Validation errors detected.'}
+                              </span>
+                              <div className="text-[11px] text-on-surface-variant">
+                                {validationResult.findings.length} total finding{validationResult.findings.length !== 1 ? 's' : ''} ({validationResult.error_count} errors, {validationResult.warning_count} warnings)
+                              </div>
                             </div>
+                          </div>
+                        </div>
+                        {validationResult.findings.map((f, idx) => (
+                          <div key={idx} className="p-3 rounded-lg bg-card-panel border border-subtle flex items-start justify-between gap-3 group">
+                            <div className="flex items-start gap-3">
+                              <span className={`material-symbols-outlined text-[18px] shrink-0 mt-0.5 ${f.severity === 'error' ? 'text-danger-ruby' : 'text-warning-amber'}`}>
+                                {f.severity === 'error' ? 'error' : 'warning'}
+                              </span>
+                              <div>
+                                <div className="text-xs font-medium text-on-surface">{f.title}</div>
+                                <div className="text-[11px] text-on-surface-variant mt-0.5">{f.description}</div>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                const newFindings = validationResult.findings.filter((_, i) => i !== idx);
+                                setValidationResult({
+                                  ...validationResult,
+                                  findings: newFindings,
+                                  error_count: newFindings.filter((x) => x.severity === 'error').length,
+                                  warning_count: newFindings.filter((x) => x.severity === 'warning').length,
+                                  valid: newFindings.filter((x) => x.severity === 'error').length === 0,
+                                });
+                              }}
+                              className="text-on-surface-variant hover:text-danger-ruby p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                              title="Dismiss this finding"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">close</span>
+                            </button>
                           </div>
                         ))}
                       </>
                     ) : (
-                      <div className="flex-1 flex items-center justify-center text-on-surface-variant text-xs">
-                        Running architecture validation rules...
+                      <div className="flex-1 flex flex-col items-center justify-center text-center p-8 text-on-surface-variant text-xs">
+                        <span className="material-symbols-outlined text-3xl mb-2 text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>verified_user</span>
+                        <div className="text-on-surface font-semibold text-xs mb-1">Previous Validation Cleared</div>
+                        <div className="text-on-surface-variant text-[11px] max-w-xs mb-3">
+                          All findings have been cleared. Click below or make changes on the canvas to validate live.
+                        </div>
+                        <button
+                          onClick={handleValidate}
+                          className="px-3 py-1.5 rounded-lg bg-primary text-sidebar text-xs font-bold hover:bg-primary/90 transition-colors cursor-pointer flex items-center gap-1.5"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">rule</span> Run Validation
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1599,6 +1746,488 @@ export function App() {
                           onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), ami: e.target.value } })}
                         />
                       </div>
+
+                      {/* Cloud App Deployment Section */}
+                      <div className="pt-3 border-t border-subtle space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-label-caps text-primary font-semibold flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">rocket_launch</span>
+                            DEPLOY CLOUD APP
+                          </label>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono">
+                            Auto User-Data
+                          </span>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">DEPLOYMENT SOURCE</label>
+                          <select
+                            className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                            value={String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.docker_image ? 'docker' : selectedNode.data.properties?.git_repo ? 'git' : selectedNode.data.properties?.user_data ? 'script' : 'none'))}
+                            onChange={(e) => {
+                              const type = e.target.value;
+                              updateSelectedNode({
+                                properties: {
+                                  ...(selectedNode.data.properties ?? {}),
+                                  app_type: type,
+                                  ...(type === 'docker' && !selectedNode.data.properties?.docker_image ? { docker_image: 'nginx:alpine', app_port: 80, container_port: 80 } : {}),
+                                  ...(type === 'git' && !selectedNode.data.properties?.git_repo ? { git_repo: '', app_port: 80, container_port: 80 } : {}),
+                                }
+                              });
+                            }}
+                          >
+                            <option value="none">None (Infrastructure Only)</option>
+                            <option value="docker">Docker Image (Docker Hub / ECR)</option>
+                            <option value="git">Git Repository (GitHub / GitLab)</option>
+                            <option value="script">Custom Startup Script (Bash)</option>
+                          </select>
+                        </div>
+
+                        {/* When Docker Image selected */}
+                        {String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.docker_image ? 'docker' : 'none')) === 'docker' && (
+                          <div className="space-y-2.5 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20">
+                            <div>
+                              <div className="flex justify-between items-center mb-1">
+                                <label className="text-[10px] font-label-caps text-on-surface-variant">DOCKER IMAGE</label>
+                                <div className="flex gap-1">
+                                  {['nginx:alpine', 'httpd:alpine', 'ghost:alpine'].map(preset => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), docker_image: preset, app_type: 'docker' } })}
+                                      className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 hover:bg-primary/20 text-primary transition-colors cursor-pointer"
+                                    >
+                                      {preset.split(':')[0]}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <input
+                                className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                type="text"
+                                placeholder="e.g. nginx:alpine or user/my-app:v1"
+                                value={String(selectedNode.data.properties?.docker_image ?? '')}
+                                onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), docker_image: e.target.value, app_type: 'docker' } })}
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">HOST PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                  type="number"
+                                  placeholder="80"
+                                  value={Number(selectedNode.data.properties?.app_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), app_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">CONTAINER PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                  type="number"
+                                  placeholder="80"
+                                  value={Number(selectedNode.data.properties?.container_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), container_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">ENV VARIABLES (KEY=VAL,...)</label>
+                              <input
+                                className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono text-[11px]"
+                                type="text"
+                                placeholder="NODE_ENV=production,PORT=80"
+                                value={String(selectedNode.data.properties?.env_vars ?? '')}
+                                onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), env_vars: e.target.value } })}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* When Git Repo selected */}
+                        {String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.git_repo ? 'git' : 'none')) === 'git' && (
+                          <div className="space-y-2.5 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20">
+                            <div>
+                              <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">GIT REPO URL (HTTPS)</label>
+                              <input
+                                className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                type="text"
+                                placeholder="https://github.com/username/project.git"
+                                value={String(selectedNode.data.properties?.git_repo ?? '')}
+                                onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), git_repo: e.target.value, app_type: 'git' } })}
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">HOST PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                  type="number"
+                                  placeholder="80"
+                                  value={Number(selectedNode.data.properties?.app_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), app_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">CONTAINER PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                  type="number"
+                                  placeholder="80"
+                                  value={Number(selectedNode.data.properties?.container_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), container_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                            </div>
+                            <p className="text-[10px] text-on-surface-variant leading-tight">
+                              Clones repository on launch and builds Dockerfile or executes docker-compose.
+                            </p>
+                          </div>
+                        )}
+
+                        {/* When Custom Script selected */}
+                        {selectedNode.data.properties?.app_type === 'script' && (
+                          <div className="space-y-2 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20">
+                            <label className="block text-[10px] font-label-caps text-on-surface-variant">STARTUP SCRIPT (BASH)</label>
+                            <textarea
+                              rows={5}
+                              className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono text-[11px]"
+                              placeholder="#!/bin/bash&#10;sudo yum update -y&#10;..."
+                              value={String(selectedNode.data.properties?.user_data ?? '')}
+                              onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), user_data: e.target.value, app_type: 'script' } })}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Dynamic ASG Fields */}
+                  {selectedNode.data.providerType === 'aws_autoscaling_group' && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">MIN</label>
+                          <input
+                            className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                            type="number"
+                            value={Number(selectedNode.data.properties?.min_size ?? 1)}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), min_size: parseInt(e.target.value) || 1 } })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">DESIRED</label>
+                          <input
+                            className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                            type="number"
+                            value={Number(selectedNode.data.properties?.desired_capacity ?? 2)}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), desired_capacity: parseInt(e.target.value) || 2 } })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">MAX</label>
+                          <input
+                            className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                            type="number"
+                            value={Number(selectedNode.data.properties?.max_size ?? 3)}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), max_size: parseInt(e.target.value) || 3 } })}
+                          />
+                        </div>
+                      </div>
+
+                      {/* ASG App Deployment */}
+                      <div className="pt-3 border-t border-subtle space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-label-caps text-primary font-semibold flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">rocket_launch</span>
+                            DEPLOY CLOUD APP ON ASG
+                          </label>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono">
+                            Launch Template
+                          </span>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">DEPLOYMENT SOURCE</label>
+                          <select
+                            className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                            value={String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.docker_image ? 'docker' : selectedNode.data.properties?.git_repo ? 'git' : 'none'))}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), app_type: e.target.value } })}
+                          >
+                            <option value="none">None (Infrastructure Only)</option>
+                            <option value="docker">Docker Image (Docker Hub / ECR)</option>
+                            <option value="git">Git Repository (GitHub / GitLab)</option>
+                          </select>
+                        </div>
+
+                        {String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.docker_image ? 'docker' : 'none')) === 'docker' && (
+                          <div className="space-y-2.5 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20">
+                            <div>
+                              <div className="flex justify-between items-center mb-1">
+                                <label className="text-[10px] font-label-caps text-on-surface-variant">DOCKER IMAGE</label>
+                                <div className="flex gap-1">
+                                  {['nginx:alpine', 'httpd:alpine'].map(preset => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), docker_image: preset, app_type: 'docker' } })}
+                                      className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 hover:bg-primary/20 text-primary transition-colors cursor-pointer"
+                                    >
+                                      {preset.split(':')[0]}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <input
+                                className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                                type="text"
+                                placeholder="e.g. nginx:alpine"
+                                value={String(selectedNode.data.properties?.docker_image ?? '')}
+                                onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), docker_image: e.target.value, app_type: 'docker' } })}
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">HOST PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                                  type="number"
+                                  value={Number(selectedNode.data.properties?.app_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), app_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">CONTAINER PORT</label>
+                                <input
+                                  className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                                  type="number"
+                                  value={Number(selectedNode.data.properties?.container_port ?? 80)}
+                                  onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), container_port: parseInt(e.target.value) || 80 } })}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {String(selectedNode.data.properties?.app_type ?? (selectedNode.data.properties?.git_repo ? 'git' : 'none')) === 'git' && (
+                          <div className="space-y-2 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20">
+                            <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">GIT REPO URL</label>
+                            <input
+                              className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                              type="text"
+                              placeholder="https://github.com/username/project.git"
+                              value={String(selectedNode.data.properties?.git_repo ?? '')}
+                              onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), git_repo: e.target.value, app_type: 'git' } })}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Dynamic Lambda Fields */}
+                  {selectedNode.data.providerType === 'aws_lambda_function' && (
+                    <>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">RUNTIME</label>
+                        <select
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                          value={String(selectedNode.data.properties?.runtime ?? 'python3.12')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), runtime: e.target.value } })}
+                        >
+                          <option value="python3.12">Python 3.12</option>
+                          <option value="python3.11">Python 3.11</option>
+                          <option value="nodejs20.x">Node.js 20.x</option>
+                          <option value="nodejs18.x">Node.js 18.x</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">HANDLER</label>
+                        <input
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                          type="text"
+                          value={String(selectedNode.data.properties?.handler ?? 'lambda_function.lambda_handler')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), handler: e.target.value } })}
+                        />
+                      </div>
+
+                      {/* Serverless App Deployment */}
+                      <div className="pt-3 border-t border-subtle space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-label-caps text-primary font-semibold flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">bolt</span>
+                            SERVERLESS APP DEPLOYMENT
+                          </label>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
+                            HTTP URL
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-on-surface font-medium">Public Function URL</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedNode.data.properties?.enable_function_url ?? true)}
+                              onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), enable_function_url: e.target.checked } })}
+                              className="accent-primary w-4 h-4 rounded cursor-pointer"
+                            />
+                          </div>
+                          <p className="text-[10px] text-on-surface-variant leading-tight">
+                            Generates an HTTPS endpoint reachable directly from web browsers with CORS enabled.
+                          </p>
+
+                          <div>
+                            <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">CONTAINER IMAGE (OPTIONAL)</label>
+                            <input
+                              className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono text-[11px]"
+                              type="text"
+                              placeholder="e.g. 123456789012.dkr.ecr.region.amazonaws.com/api:v1"
+                              value={String(selectedNode.data.properties?.image_uri ?? '')}
+                              onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), image_uri: e.target.value } })}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Dynamic S3 Bucket Fields */}
+                  {selectedNode.data.providerType === 'aws_s3_bucket' && (
+                    <>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">CUSTOM BUCKET NAME (OPTIONAL)</label>
+                        <input
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                          type="text"
+                          placeholder="my-app-unique-bucket-name"
+                          value={String(selectedNode.data.properties?.bucket ?? '')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), bucket: e.target.value } })}
+                        />
+                      </div>
+
+                      {/* Static Web App Hosting */}
+                      <div className="pt-3 border-t border-subtle space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-label-caps text-primary font-semibold flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[15px]">public</span>
+                            STATIC WEB APP / SPA HOSTING
+                          </label>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono">
+                            React / Vue / HTML
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-lg bg-surface-container-lowest/60 border border-primary/20 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-on-surface font-medium">Enable Static Web Hosting</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedNode.data.properties?.website_hosting ?? false)}
+                              onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), website_hosting: e.target.checked } })}
+                              className="accent-primary w-4 h-4 rounded cursor-pointer"
+                            />
+                          </div>
+
+                          {Boolean(selectedNode.data.properties?.website_hosting) && (
+                            <>
+                              <div>
+                                <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">APP FRAMEWORK PRESET</label>
+                                <div className="grid grid-cols-3 gap-1 mb-2">
+                                  {['React / Vite', 'Next.js Export', 'Static HTML'].map((framework) => (
+                                    <button
+                                      key={framework}
+                                      type="button"
+                                      onClick={() => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), index_document: 'index.html', framework } })}
+                                      className="text-[9px] py-1 px-1 rounded bg-card-panel border border-subtle hover:border-primary text-on-surface transition-all text-center"
+                                    >
+                                      {framework}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">INDEX DOCUMENT</label>
+                                  <input
+                                    className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                                    type="text"
+                                    value={String(selectedNode.data.properties?.index_document ?? 'index.html')}
+                                    onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), index_document: e.target.value } })}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-label-caps text-on-surface-variant mb-1">ERROR DOCUMENT</label>
+                                  <input
+                                    className="w-full bg-card-panel border border-subtle rounded-md px-2.5 py-1 text-xs text-on-surface font-mono"
+                                    type="text"
+                                    value={String(selectedNode.data.properties?.error_document ?? 'index.html')}
+                                    onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), error_document: e.target.value } })}
+                                  />
+                                </div>
+                              </div>
+                              <p className="text-[10px] text-on-surface-variant leading-tight">
+                                Live website URL will be provisioned automatically on apply.
+                              </p>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Dynamic Load Balancer Fields */}
+                  {selectedNode.data.providerType === 'aws_lb' && (
+                    <>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">BALANCER TYPE</label>
+                        <select
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all"
+                          value={String(selectedNode.data.properties?.load_balancer_type ?? 'application')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), load_balancer_type: e.target.value } })}
+                        >
+                          <option value="application">Application (HTTP / HTTPS)</option>
+                          <option value="network">Network (TCP / UDP)</option>
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">LISTENER PORT</label>
+                          <input
+                            className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                            type="number"
+                            placeholder="80"
+                            value={String(selectedNode.data.properties?.port ?? 80)}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), port: Number(e.target.value) || 80 } })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">PROTOCOL</label>
+                          <select
+                            className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all"
+                            value={String(selectedNode.data.properties?.protocol ?? (selectedNode.data.properties?.port === 443 ? 'HTTPS' : 'HTTP'))}
+                            onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), protocol: e.target.value } })}
+                          >
+                            <option value="HTTP">HTTP</option>
+                            <option value="HTTPS">HTTPS</option>
+                            <option value="TCP">TCP</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">HEALTH CHECK PATH</label>
+                        <input
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                          type="text"
+                          placeholder="/health or /"
+                          value={String(selectedNode.data.properties?.health_check_path ?? '/health')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), health_check_path: e.target.value } })}
+                        />
+                      </div>
                     </>
                   )}
 
@@ -1615,6 +2244,16 @@ export function App() {
                           <option value="postgres">PostgreSQL 16</option>
                           <option value="mysql">MySQL 8.0</option>
                         </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">APP DATABASE NAME</label>
+                        <input
+                          className="w-full bg-card-panel border border-subtle rounded-md px-3 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none transition-all font-mono"
+                          type="text"
+                          placeholder="app_production"
+                          value={String(selectedNode.data.properties?.db_name ?? 'app_production')}
+                          onChange={(e) => updateSelectedNode({ properties: { ...(selectedNode.data.properties ?? {}), db_name: e.target.value } })}
+                        />
                       </div>
                       <div>
                         <label className="block text-[11px] font-label-caps text-on-surface-variant mb-1">STORAGE (GB)</label>

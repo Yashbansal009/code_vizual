@@ -280,6 +280,21 @@ export class ArchitectureService {
     if (!response.ok) throw new Error('Failed to get deployment outputs');
     return response.json();
   }
+
+  static async destroyDeployment(deploymentId: number, credentials?: AWSCredentials) {
+    const headers = buildAwsHeaders(credentials);
+    const response = await fetch(`${API_BASE}/deployments/${deploymentId}/destroy`, {
+      method: 'POST',
+      headers,
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Destroy failed' }));
+      const msg = err?.detail?.message || err?.detail || err?.error || 'Destroy failed';
+      return { ok: false, error: msg };
+    }
+    const data = await response.json();
+    return { ok: true, ...data };
+  }
 }
 
 export class AIService {

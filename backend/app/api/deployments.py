@@ -531,3 +531,72 @@ def _get_aws_credentials(
         }
 
     return None
+
+
+# ============================================================
+# Destroy Infrastructure
+# ============================================================
+
+@router.post("/deployments/{deployment_id}/destroy")
+def destroy_deployment(
+    deployment_id: int,
+    db: Session = Depends(get_db),
+    x_aws_access_key_id: Optional[str] = Header(None),
+    x_aws_secret_access_key: Optional[str] = Header(None),
+    x_aws_region: Optional[str] = Header(None),
+    x_aws_session_token: Optional[str] = Header(None),
+):
+    """Destroy all AWS infrastructure created by this deployment (terraform destroy).
+
+    Requires the deployment to be in 'completed' or 'failed' status and the
+    terraform state to still exist in the working directory.
+    """
+    deployment = DeploymentService.get(db, deployment_id)
+    if not deployment:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+
+    if deployment.status not in (DeploymentStatus.COMPLETED, DeploymentStatus.FAILED, "completed", "failed"):
+        status_val = deployment.status.value if hasattr(deployment.status, "value") else str(deployment.status)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Can only destroy 'completed' or 'failed' deployments. Current status: {status_val}",
+        )
+
+    # Build AWS credentials
+    aws_env = _get_aws_credentials(x_aws_access_key_id, x_aws_secret_access_key, x_aws_region, x_aws_session_token)
+    if not aws_env:
+        raise HTTPException(status_code=400, detail="AWS credentials are required to destroy infrastructure.")
+
+    executor = TerraformExecutor()
+    deploy_dir = executor.ensure_working_directory(deployment_id)
+
+    import os as _os
+    state_file = _os.path.join(deploy_dir, "terraform.tfstate")
+    if not _os.path.exists(state_file):
+        raise HTTPException(
+            status_code=404,
+            detail="Terraform state not found. The infrastructure may have already been destroyed or was never applied.",
+        )
+
+    # Mark as destroying
+    deployment.status = DeploymentStatus.RUNNING
+    deployment.apply_status = "destroying"
+    deployment.error_message = None
+    db.commit()
+
+    # Run terraform destroy (sync – runs up to 10 min)
+    success, output = executor.destroy(deployment_id, aws_env=aws_env, auto_approve=True)
+
+    if success:
+        deployment.status = DeploymentStatus.COMPLETED
+        deployment.apply_status = "destroyed"
+        deployment.terraform_outputs = {}
+        db.commit()
+        return {"ok": True, "message": "Infrastructure destroyed successfully.", "output": output[-3000:]}
+    else:
+        deployment.status = DeploymentStatus.FAILED
+        deployment.apply_status = "destroy_failed"
+        deployment.error_message = output[-2000:]
+        db.commit()
+        raise HTTPException(status_code=500, detail={"message": "Terraform destroy failed.", "output": output[-3000:]})
+

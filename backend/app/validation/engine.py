@@ -26,10 +26,18 @@ def validate(architecture: ArchitectureSchema) -> ValidationResult:
     The same architecture input always produces the same findings.
     AI is never involved in this process.
     """
+    seen_ids = set()
+    unique_resources = []
+    for r in architecture.resources:
+        if r.id not in seen_ids:
+            seen_ids.add(r.id)
+            unique_resources.append(r)
+    clean_arch = architecture.model_copy(update={"resources": unique_resources})
+
     findings: List[ValidationFinding] = []
     for rule in _RULES:
         try:
-            rule_findings = rule.check(architecture)
+            rule_findings = rule.check(clean_arch)
             findings.extend(rule_findings)
         except Exception as exc:
             # A broken rule must never crash validation

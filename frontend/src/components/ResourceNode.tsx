@@ -56,31 +56,82 @@ export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
   const renderDetails = () => {
     switch (data.providerType) {
       case 'aws_instance':
+        const appSource = props.docker_image || props.git_repo || props.container_image;
         return (
           <>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">type</span><span className="text-primary font-mono">{String(props.instance_type ?? 't3.medium')}</span></div>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">ami</span><span className="text-on-surface font-mono truncate ml-2 max-w-[120px]">{String(props.ami ?? 'ami-0c55b1...')}</span></div>
+            {Boolean(appSource) && (
+              <div className="flex justify-between items-center pt-1 mt-1 border-t border-subtle/50">
+                <span className="text-emerald-400 flex items-center gap-1 text-[10px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>app
+                </span>
+                <span className="text-emerald-300 font-mono text-[10px] truncate ml-2 max-w-[110px]" title={String(appSource)}>
+                  {String(appSource)}
+                </span>
+              </div>
+            )}
+          </>
+        );
+      case 'aws_autoscaling_group':
+        const asgApp = props.docker_image || props.git_repo;
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">capacity</span><span className="text-primary font-mono">{String(props.desired_capacity ?? 2)} (min {String(props.min_size ?? 1)})</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">type</span><span className="text-on-surface font-mono">{String(props.instance_type ?? 't3.medium')}</span></div>
+            {Boolean(asgApp) && (
+              <div className="flex justify-between items-center pt-1 mt-1 border-t border-subtle/50">
+                <span className="text-emerald-400 flex items-center gap-1 text-[10px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>app
+                </span>
+                <span className="text-emerald-300 font-mono text-[10px] truncate ml-2 max-w-[110px]" title={String(asgApp)}>
+                  {String(asgApp)}
+                </span>
+              </div>
+            )}
           </>
         );
       case 'aws_lambda_function':
+        const isLambdaHttp = props.enable_function_url || props.deploy_app;
         return (
           <>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">runtime</span><span className="text-primary font-mono">{String(props.runtime ?? 'python3.12')}</span></div>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">handler</span><span className="text-on-surface font-mono truncate ml-2 max-w-[120px]">{String(props.handler ?? 'lambda_handler')}</span></div>
+            {Boolean(isLambdaHttp) && (
+              <div className="flex justify-between items-center pt-1 mt-1 border-t border-subtle/50">
+                <span className="text-emerald-400 flex items-center gap-1 text-[10px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>http
+                </span>
+                <span className="text-emerald-300 font-mono text-[10px] truncate ml-2 max-w-[110px]">
+                  live endpoint
+                </span>
+              </div>
+            )}
           </>
         );
       case 'aws_rds_instance':
         return (
           <>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">engine</span><span className="text-primary font-mono uppercase">{String(props.engine ?? 'postgres')}</span></div>
-            <div className="flex justify-between items-center"><span className="text-on-surface-variant">class</span><span className="text-on-surface font-mono">{String(props.instance_class ?? 'db.t3.medium')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">class</span><span className="text-on-surface font-mono">{String(props.instance_class ?? 'db.t3.micro')}</span></div>
           </>
         );
       case 'aws_s3_bucket':
+        const isWeb = props.website_hosting || props.deploy_frontend;
         return (
           <>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">versioning</span><span className="text-success-emerald font-mono">{String(props.versioning ?? 'Enabled')}</span></div>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">encryption</span><span className="text-on-surface font-mono">{String(props.encryption ?? 'AES256')}</span></div>
+            {Boolean(isWeb) && (
+              <div className="flex justify-between items-center pt-1 mt-1 border-t border-subtle/50">
+                <span className="text-emerald-400 flex items-center gap-1 text-[10px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>spa
+                </span>
+                <span className="text-emerald-300 font-mono text-[10px] truncate ml-2 max-w-[110px]">
+                  static web app
+                </span>
+              </div>
+            )}
           </>
         );
       case 'aws_vpc':
@@ -88,6 +139,13 @@ export function ResourceNode({ data, selected }: NodeProps<ResourceNodeData>) {
           <>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">cidr</span><span className="text-primary font-mono">{String(props.cidr_block ?? '10.0.0.0/16')}</span></div>
             <div className="flex justify-between items-center"><span className="text-on-surface-variant">dns</span><span className="text-success-emerald font-mono">Enabled</span></div>
+          </>
+        );
+      case 'aws_lb':
+        return (
+          <>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">type</span><span className="text-primary font-mono">{String(props.load_balancer_type ?? 'application')}</span></div>
+            <div className="flex justify-between items-center"><span className="text-on-surface-variant">port</span><span className="text-on-surface font-mono">{String(props.port ?? 80)} ({String(props.protocol ?? (props.port === 443 ? 'HTTPS' : 'HTTP'))})</span></div>
           </>
         );
       case 'aws_subnet':

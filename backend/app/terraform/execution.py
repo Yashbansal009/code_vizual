@@ -124,9 +124,9 @@ class TerraformExecutor:
                     "error": f"Terraform init failed: {init_result.stderr or init_result.stdout}",
                 }
             
-            # Run plan
+            # Run plan with high parallelism for speed
             result = subprocess.run(
-                ["terraform", "plan", "-no-color", "-json"],
+                ["terraform", "plan", "-no-color", "-json", "-parallelism=30"],
                 cwd=deploy_dir,
                 capture_output=True,
                 text=True,
@@ -203,8 +203,8 @@ class TerraformExecutor:
                     "error": f"Terraform init failed: {init_result.stderr or init_result.stdout}",
                 }
 
-            # Build command
-            cmd = ["terraform", "apply", "-no-color"]
+            # Build command with auto-approve and parallelism
+            cmd = ["terraform", "apply", "-no-color", "-parallelism=30"]
             if auto_approve:
                 cmd.append("-auto-approve")
             

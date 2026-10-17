@@ -59,12 +59,14 @@ class TestTerraformGenerator:
             "type": "database",
             "provider_type": "aws_rds_instance",
             "name": "App DB",
-            "properties": {"instance_class": "db.t3.medium"},
+            "properties": {"instance_class": "db.t3.micro"},
             "position": {"x": 0, "y": 0},
         }])
         result = tf_gen.generate(arch)
         assert 'resource "aws_db_instance"' in result.files.main_tf
-        assert "db.t3.medium" in result.files.main_tf
+        assert "db.t3.micro" in result.files.main_tf
+        assert 'resource "aws_db_subnet_group"' in result.files.main_tf
+        assert "db_subnet_group_name" in result.files.main_tf
 
     def test_s3_generates_hcl(self):
         arch = _make_arch(resources=[{
@@ -183,3 +185,93 @@ class TestTerraformGenerator:
         result = tf_gen.generate(arch)
         assert 'resource "aws_autoscaling_group"' in result.files.main_tf
         assert "min_size" in result.files.main_tf
+
+    def test_ec2_with_docker_app_generates_user_data(self):
+        arch = _make_arch(resources=[{
+            "id": "ec2-1",
+            "type": "compute",
+            "provider_type": "aws_instance",
+            "name": "Web Server",
+            "properties": {
+                "instance_type": "t3.medium",
+                "app_type": "docker",
+                "docker_image": "nginx:alpine",
+                "app_port": 80,
+            },
+            "position": {"x": 0, "y": 0},
+        }])
+        result = tf_gen.generate(arch)
+        assert 'resource "aws_instance"' in result.files.main_tf
+        assert "user_data" in result.files.main_tf
+        assert "docker run" in result.files.main_tf
+        assert "nginx:alpine" in result.files.main_tf
+        assert "output \"application_url\"" in result.files.outputs_tf
+
+    def test_ec2_with_git_repo_generates_user_data(self):
+        arch = _make_arch(resources=[{
+            "id": "ec2-1",
+            "type": "compute",
+            "provider_type": "aws_instance",
+            "name": "Web Server",
+            "properties": {
+                "instance_type": "t3.medium",
+                "app_type": "git",
+                "git_repo": "https://github.com/example/node-app.git",
+                "app_port": 80,
+            },
+            "position": {"x": 0, "y": 0},
+        }])
+        result = tf_gen.generate(arch)
+        assert 'resource "aws_instance"' in result.files.main_tf
+        assert "user_data" in result.files.main_tf
+        assert "git clone" in result.files.main_tf
+        assert "https://github.com/example/node-app.git" in result.files.main_tf
+
+    def test_global_application_propagates_to_ec2(self):
+        arch = _make_arch(
+            resources=[{
+                "id": "ec2-1",
+                "type": "compute",
+                "provider_type": "aws_instance",
+                "name": "Web Server",
+                "properties": {"instance_type": "t3.medium"},
+                "position": {"x": 0, "y": 0},
+            }],
+            application={
+                "name": "demo-app",
+                "container_image": "myorg/custom-api:v2",
+            }
+        )
+        result = tf_gen.generate(arch)
+        assert "user_data" in result.files.main_tf
+        assert "myorg/custom-api:v2" in result.files.main_tf
+
+    def test_s3_static_website_hosting(self):
+        arch = _make_arch(resources=[{
+            "id": "s3-web",
+            "type": "storage",
+            "provider_type": "aws_s3_bucket",
+            "name": "Frontend Bucket",
+            "properties": {"website_hosting": True, "index_document": "index.html"},
+            "position": {"x": 0, "y": 0},
+        }])
+        result = tf_gen.generate(arch)
+        assert 'aws_s3_bucket_website_configuration' in result.files.main_tf
+        assert 'output "application_url"' in result.files.outputs_tf
+        assert 'website_endpoint' in result.files.outputs_tf
+
+    def test_lambda_function_url(self):
+        arch = _make_arch(resources=[{
+            "id": "lambda-api",
+            "type": "compute",
+            "provider_type": "aws_lambda_function",
+            "name": "Api Function",
+            "properties": {"enable_function_url": True, "runtime": "python3.12"},
+            "position": {"x": 0, "y": 0},
+        }])
+        result = tf_gen.generate(arch)
+        assert 'aws_lambda_function_url' in result.files.main_tf
+        assert 'output "application_url"' in result.files.outputs_tf
+        assert 'function_url' in result.files.outputs_tf
+
+

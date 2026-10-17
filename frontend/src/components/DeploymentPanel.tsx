@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   Deployment,
   TerraformGeneration,
@@ -43,6 +43,60 @@ export function DeploymentPanel({
   const [containerImage, setContainerImage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [destroyState, setDestroyState] = useState<'idle' | 'confirming' | 'destroying' | 'destroyed' | 'error'>('idle');
+  const [destroyError, setDestroyError] = useState<string | null>(null);
+  const [existingDeployment, setExistingDeployment] = useState<Deployment | null>(null);
+
+  // Live timer while applying
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+    if (step === 'applying') {
+      setElapsedSeconds(0);
+      interval = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      setElapsedSeconds(0);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [step]);
+
+  const formatElapsed = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const secs = sec % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // Estimate deployment time based on generated Terraform resources
+  const deploymentEstimate = useMemo(() => {
+    const files = (terraformGen?.terraform_files || {}) as Record<string, string>;
+    const mainTf = files['main.tf'] || '';
+    const hasRds = mainTf.includes('aws_db_instance');
+    const hasLb = mainTf.includes('aws_lb');
+
+    if (hasRds) {
+      return {
+        time: '3 – 4 mins',
+        reason: 'Includes RDS Database provisioning',
+        details: 'AWS allocates physical database hypervisors, gp3 storage, and network interfaces.',
+      };
+    }
+    if (hasLb) {
+      return {
+        time: '2 – 3 mins',
+        reason: 'Includes Application Load Balancer',
+        details: 'AWS provisions load balancer endpoints and target groups.',
+      };
+    }
+    return {
+      time: '1 – 2 mins',
+      reason: 'Standard EC2 & VPC provisioning',
+      details: 'AWS spins up the virtual server, security groups, and network routing.',
+    };
+  }, [terraformGen]);
 
   // AWS Credentials State (BYOC)
 
@@ -68,6 +122,22 @@ export function DeploymentPanel({
       // Ignore sessionStorage read errors
     }
   }, []);
+
+  // Check for any existing active deployment for this architecture
+  useEffect(() => {
+    ArchitectureService.listDeployments(architectureId)
+      .then((deps: any) => {
+        if (Array.isArray(deps) && deps.length > 0) {
+          const active = deps.find(
+            (d: any) => d.status === 'completed' && d.apply_status !== 'destroyed'
+          );
+          if (active) {
+            setExistingDeployment(active);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [architectureId]);
 
   // Get active credentials bundle if user mode selected
   const getActiveCredentials = (): AWSCredentials | undefined => {
@@ -115,6 +185,37 @@ export function DeploymentPanel({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     });
+  };
+
+  const handleDestroyInfra = async (targetDeployment?: Deployment) => {
+    const depToDestroy = targetDeployment || deployment || existingDeployment;
+    if (!depToDestroy?.id) return;
+
+    if (destroyState === 'idle') {
+      setDestroyState('confirming');
+      return;
+    }
+    if (destroyState === 'confirming') {
+      const creds = getActiveCredentials();
+      if (!creds?.accessKeyId || !creds?.secretAccessKey) {
+        setDestroyState('error');
+        setDestroyError('AWS credentials are required to destroy resources. Please enter your Access Key ID and Secret Access Key in the form below.');
+        return;
+      }
+      setDestroyState('destroying');
+      setDestroyError(null);
+      const res = await ArchitectureService.destroyDeployment(depToDestroy.id, creds);
+      if (res.ok) {
+        setDestroyState('destroyed');
+        setExistingDeployment(null);
+        if (deployment?.id === depToDestroy.id) {
+          setDeployment((prev) => (prev ? { ...prev, apply_status: 'destroyed', terraform_outputs: {} } : null));
+        }
+      } else {
+        setDestroyState('error');
+        setDestroyError(res.error || 'Destroy failed');
+      }
+    }
   };
 
   const handleModeSelect = async (mode: 'generate_only' | 'deploy') => {
@@ -281,13 +382,15 @@ export function DeploymentPanel({
         return;
       }
 
-      // Poll for apply results
+      // Poll for apply results (up to 150 attempts * 2.5s = 375s / ~6.25 minutes)
       let attempts = 0;
-      while (attempts < 40) {
+      let finished = false;
+      while (attempts < 150) {
         const statusRes = await ArchitectureService.getDeployment(deployment.id);
         if (statusRes.status === 'completed') {
           setDeployment(statusRes);
           setStep('completed');
+          finished = true;
           break;
         }
 
@@ -295,11 +398,17 @@ export function DeploymentPanel({
           setDeployment(statusRes);
           setError(statusRes.error_message || 'Deployment provisioning failed');
           setStep('failed');
+          finished = true;
           break;
         }
 
         await new Promise((r) => setTimeout(r, 2500));
         attempts++;
+      }
+
+      if (!finished) {
+        setError('Deployment operation timed out in the browser. Please check Celery worker logs.');
+        setStep('failed');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Deployment failed');
@@ -390,6 +499,75 @@ export function DeploymentPanel({
           {step === 'mode-selection' && (
             <div className="space-y-6">
               
+              {/* Active Deployment / Teardown Card */}
+              {existingDeployment && (
+                <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/40 via-surface-container-high to-slate-900 border border-emerald-500/40 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0 mt-1" />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white uppercase tracking-wider">Active Infrastructure on AWS</span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">
+                            Deployment #{existingDeployment.id}
+                          </span>
+                        </div>
+                        {existingDeployment.terraform_outputs?.application_url && (
+                          <a
+                            href={String(existingDeployment.terraform_outputs.application_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-primary hover:underline font-mono flex items-center gap-1 mt-1"
+                          >
+                            <span>{String(existingDeployment.terraform_outputs.application_url)}</span>
+                            <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeployment(existingDeployment);
+                          setStep('completed');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-semibold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">visibility</span>
+                        <span>View Details</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="destroy-existing-banner-btn"
+                        onClick={() => handleDestroyInfra(existingDeployment)}
+                        disabled={destroyState === 'destroying'}
+                        className="px-4 py-1.5 rounded-lg bg-red-600/20 border border-red-500/50 text-red-400 font-bold text-xs hover:bg-red-600/40 hover:border-red-500 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">
+                          {destroyState === 'destroying' ? 'hourglass_empty' : 'delete_forever'}
+                        </span>
+                        <span>
+                          {destroyState === 'destroying'
+                            ? 'Destroying...'
+                            : destroyState === 'confirming'
+                            ? '⚠️ Confirm: Destroy AWS Resources?'
+                            : 'Destroy Infrastructure'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {destroyState === 'error' && destroyError && (
+                    <div className="text-xs text-red-400 bg-red-950/40 p-2.5 rounded-lg border border-red-800/40 font-mono">
+                      {destroyError}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Mode Selection Cards */}
               <div className="space-y-2">
                 <label className="text-xs font-label-caps text-on-surface-variant tracking-wider">
@@ -648,6 +826,23 @@ export function DeploymentPanel({
                 </div>
               )}
 
+              {/* Estimated Deployment Time Card in Approval */}
+              <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="material-symbols-outlined text-primary text-[22px]">schedule</span>
+                  <div>
+                    <div className="text-xs font-semibold text-white flex items-center gap-2">
+                      <span>Estimated Provisioning Duration:</span>
+                      <span className="font-mono text-primary font-bold">{deploymentEstimate.time}</span>
+                    </div>
+                    <div className="text-[11px] text-on-surface-variant mt-0.5">{deploymentEstimate.reason}</div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono bg-primary/20 text-primary border border-primary/30 uppercase">
+                  ~{deploymentEstimate.time}
+                </span>
+              </div>
+
               {/* Checkov Security Findings */}
               {securityFindings.length > 0 ? (
                 <div className="space-y-2">
@@ -681,11 +876,57 @@ export function DeploymentPanel({
 
           {/* STEP 6: Applying */}
           {step === 'applying' && (
-            <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
-              <div className="w-14 h-14 rounded-full border-3 border-primary-container border-t-transparent animate-spin" />
-              <div>
+            <div className="py-8 flex flex-col items-center justify-center text-center space-y-5 max-w-md mx-auto">
+              <div className="relative">
+                <div className="w-16 h-16 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-primary text-[24px] animate-pulse">cloud_upload</span>
+                </div>
+              </div>
+
+              <div className="space-y-1">
                 <h3 className="text-lg font-bold text-white">Applying Infrastructure to AWS</h3>
-                <p className="text-xs text-on-surface-variant mt-1">Executing <code className="text-primary-container">terraform apply -auto-approve</code> via Celery async worker...</p>
+                <p className="text-xs text-on-surface-variant">Executing <code className="text-primary font-mono font-semibold">terraform apply -auto-approve</code> via Celery worker</p>
+              </div>
+
+              {/* Time Metrics: Estimated vs Elapsed */}
+              <div className="grid grid-cols-2 gap-3 w-full">
+                <div className="p-3.5 rounded-xl bg-surface-container-high/60 border border-subtle flex flex-col items-center">
+                  <div className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mb-1 flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[15px] text-primary">schedule</span>
+                    Estimated Time
+                  </div>
+                  <div className="text-base font-bold text-primary font-mono">{deploymentEstimate.time}</div>
+                  <div className="text-[10px] text-on-surface-variant/70 mt-0.5">{deploymentEstimate.reason}</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-surface-container-high/60 border border-subtle flex flex-col items-center">
+                  <div className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mb-1 flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[15px] text-amber-400">timelapse</span>
+                    Elapsed Time
+                  </div>
+                  <div className="text-base font-bold text-amber-300 font-mono">{formatElapsed(elapsedSeconds)}</div>
+                  <div className="text-[10px] text-on-surface-variant/70 mt-0.5">Live status polling</div>
+                </div>
+              </div>
+
+              {/* Current Status Ticker */}
+              <div className="p-3.5 rounded-xl bg-card-panel border border-subtle text-left text-xs space-y-1.5 w-full">
+                <div className="flex items-center gap-2 font-medium text-on-surface">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
+                  <span className="text-white font-medium">
+                    {elapsedSeconds < 25
+                      ? 'Initializing Terraform & cloud providers...'
+                      : elapsedSeconds < 60
+                      ? 'Creating VPC, Subnets, and Security Groups...'
+                      : deploymentEstimate.reason.includes('RDS')
+                      ? 'AWS is allocating RDS database hypervisor and storage...'
+                      : 'Provisioning EC2 instance and cloud networking...'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-on-surface-variant leading-relaxed">
+                  {deploymentEstimate.details}
+                </div>
               </div>
             </div>
           )}
@@ -821,6 +1062,40 @@ export function DeploymentPanel({
               >
                 Try Again
               </button>
+            )}
+
+            {step === 'completed' && destroyState !== 'destroyed' && (
+              <>
+                {destroyState === 'error' && destroyError && (
+                  <span className="text-xs text-red-400 max-w-xs truncate">{destroyError}</span>
+                )}
+                <button
+                  id="destroy-infra-btn"
+                  onClick={handleDestroyInfra}
+                  disabled={destroyState === 'destroying'}
+                  className="px-5 py-2 rounded-lg bg-red-600/20 border border-red-500/40 text-red-400 font-bold text-xs hover:bg-red-600/40 hover:border-red-500/70 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {destroyState === 'destroying' ? 'hourglass_empty' : 'delete_forever'}
+                  </span>
+                  <span>
+                    {destroyState === 'destroying'
+                      ? 'Destroying... (may take 5–10 min)'
+                      : destroyState === 'confirming'
+                      ? '⚠️ Confirm: Delete all AWS resources?'
+                      : destroyState === 'error'
+                      ? 'Retry Destroy'
+                      : 'Destroy Infrastructure'}
+                  </span>
+                </button>
+              </>
+            )}
+
+            {step === 'completed' && destroyState === 'destroyed' && (
+              <span className="text-xs text-emerald-400 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                Infrastructure destroyed
+              </span>
             )}
 
             {step === 'completed' && (

@@ -22,6 +22,8 @@ export interface Connection {
 export interface ApplicationMetadata {
   name: string;
   container_image?: string;
+  git_repo?: string;
+  app_port?: number;
 }
 
 export interface Architecture {
