@@ -47,6 +47,7 @@ export function DeploymentPanel({
   const [destroyState, setDestroyState] = useState<'idle' | 'confirming' | 'destroying' | 'destroyed' | 'error'>('idle');
   const [destroyError, setDestroyError] = useState<string | null>(null);
   const [existingDeployment, setExistingDeployment] = useState<Deployment | null>(null);
+  const [latestDeployment, setLatestDeployment] = useState<Deployment | null>(null);
 
   // Live timer while applying
   useEffect(() => {
@@ -128,7 +129,9 @@ export function DeploymentPanel({
     ArchitectureService.listDeployments(architectureId)
       .then((deps: any) => {
         if (Array.isArray(deps) && deps.length > 0) {
-          const active = deps.find(
+          const sorted = [...deps].sort((a: any, b: any) => b.id - a.id);
+          setLatestDeployment(sorted[0]);
+          const active = sorted.find(
             (d: any) => d.status === 'completed' && d.apply_status !== 'destroyed'
           );
           if (active) {
@@ -565,6 +568,49 @@ export function DeploymentPanel({
                       {destroyError}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Previously Destroyed / Cleanup Banner */}
+              {!existingDeployment && latestDeployment && (
+                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="material-symbols-outlined text-emerald-400 text-[20px]">verified</span>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-white">
+                          Deployment #{latestDeployment.id}: {latestDeployment.apply_status === 'destroyed' ? 'Infrastructure Cleaned Up' : 'No Running Resources'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-[10px]">
+                          0 Active Resources
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant mt-0.5">
+                        {latestDeployment.apply_status === 'destroyed'
+                          ? 'All AWS infrastructure was cleanly destroyed. Billing stopped.'
+                          : 'Ready for new deployment.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      id="destroy-force-btn"
+                      onClick={() => handleDestroyInfra(latestDeployment)}
+                      disabled={destroyState === 'destroying'}
+                      className="px-3.5 py-1.5 rounded-lg bg-red-600/15 border border-red-500/40 text-red-400 hover:bg-red-600/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">delete_forever</span>
+                      <span>
+                        {destroyState === 'confirming'
+                          ? '⚠️ Confirm: Run Destroy?'
+                          : destroyState === 'destroying'
+                          ? 'Destroying...'
+                          : 'Destroy Infrastructure'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
 
