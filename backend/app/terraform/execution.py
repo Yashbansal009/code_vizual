@@ -34,6 +34,75 @@ class TerraformExecutor:
         
         return deploy_dir
 
+    def _clean_stale_state(self, deploy_dir: str) -> None:
+        """Remove stale Terraform state and lock files before a fresh run.
+
+        A failed previous deployment leaves behind a terraform.tfstate that
+        references AWS ARNs that may no longer exist. Terraform tries to
+        refresh those resources and raises 'not a valid ARN' errors.
+        Deleting the state forces a clean deploy.
+        """
+        stale_files = [
+            "terraform.tfstate",
+            "terraform.tfstate.backup",
+            ".terraform.lock.hcl",
+        ]
+        for fname in stale_files:
+            fpath = os.path.join(deploy_dir, fname)
+            try:
+                if os.path.exists(fpath):
+                    os.remove(fpath)
+            except OSError:
+                pass  # best-effort
+
+    def _run_terraform_init(self, deploy_dir: str, env: Optional[Dict[str, str]] = None) -> Tuple[bool, str]:
+        """Run terraform init with automatic self-healing if provider files or symlinks are corrupted."""
+        import shutil
+        run_env = os.environ.copy()
+        if env:
+            run_env.update(env)
+        if "/usr/local/bin" not in run_env.get("PATH", ""):
+            run_env["PATH"] = f"/usr/local/bin:{run_env.get('PATH', '')}"
+
+        init_result = subprocess.run(
+            ["terraform", "init", "-no-color"],
+            cwd=deploy_dir,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=run_env,
+        )
+        if init_result.returncode == 0:
+            return True, ""
+
+        init_err = init_result.stderr or init_result.stdout
+        # If provider installation failed due to corrupted .terraform directory, broken symlinks, or lock collision
+        corrupt_indicators = ("file exists", "failed to install provider", "mkdir", "lock")
+        if any(ind in init_err.lower() for ind in corrupt_indicators):
+            tf_dir = os.path.join(deploy_dir, ".terraform")
+            lock_file = os.path.join(deploy_dir, ".terraform.lock.hcl")
+            if os.path.exists(tf_dir):
+                shutil.rmtree(tf_dir, ignore_errors=True)
+            if os.path.exists(lock_file):
+                try:
+                    os.remove(lock_file)
+                except OSError:
+                    pass
+
+            retry_init = subprocess.run(
+                ["terraform", "init", "-no-color"],
+                cwd=deploy_dir,
+                capture_output=True,
+                text=True,
+                timeout=240,
+                env=run_env,
+            )
+            if retry_init.returncode == 0:
+                return True, ""
+            return False, retry_init.stderr or retry_init.stdout
+
+        return False, init_err
+
     def validate(self, deployment_id: int) -> Tuple[bool, str]:
         """Run terraform validate.
         
@@ -101,7 +170,7 @@ class TerraformExecutor:
             }
         """
         deploy_dir = self.ensure_working_directory(deployment_id)
-        
+
         # Prepare environment
         env = os.environ.copy()
         if aws_env:
@@ -109,19 +178,11 @@ class TerraformExecutor:
         
         try:
             # Initialize terraform
-            init_result = subprocess.run(
-                ["terraform", "init", "-no-color"],
-                cwd=deploy_dir,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-            )
-            
-            if init_result.returncode != 0:
+            init_ok, init_err = self._run_terraform_init(deploy_dir, env)
+            if not init_ok:
                 return False, {
                     "success": False,
-                    "error": f"Terraform init failed: {init_result.stderr or init_result.stdout}",
+                    "error": f"Terraform init failed: {init_err}",
                 }
             
             # Run plan with high parallelism for speed
@@ -137,6 +198,33 @@ class TerraformExecutor:
             plan_output = result.stdout + result.stderr
             
             if result.returncode != 0:
+                # If plan failed due to stale resource in state (e.g., deleted on AWS),
+                # clean state and retry plan once so the deployment recovers automatically.
+                stale_indicators = ("not a valid", "notfound", "does not exist", "validationerror", "invalidparametervalue")
+                combined_err = (plan_output + " " + (result.stderr or "")).lower()
+                state_file = os.path.join(deploy_dir, "terraform.tfstate")
+                if os.path.exists(state_file) and any(ind in combined_err for ind in stale_indicators):
+                    self._clean_stale_state(deploy_dir)
+                    retry_result = subprocess.run(
+                        ["terraform", "plan", "-no-color", "-json", "-parallelism=30"],
+                        cwd=deploy_dir,
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        env=env,
+                    )
+                    if retry_result.returncode == 0:
+                        plan_output = retry_result.stdout + retry_result.stderr
+                        resource_changes = _parse_plan_output(plan_output)
+                        return True, {
+                            "success": True,
+                            "plan_output": plan_output,
+                            "resource_changes": resource_changes,
+                        }
+                    else:
+                        plan_output = retry_result.stdout + retry_result.stderr
+                        result = retry_result
+
                 err_msg = _extract_terraform_error(plan_output, result.stderr)
                 return False, {
                     "success": False,
@@ -181,26 +269,18 @@ class TerraformExecutor:
             }
         """
         deploy_dir = self.ensure_working_directory(deployment_id)
-        
+
         env = os.environ.copy()
         if aws_env:
             env.update(aws_env)
         
         try:
             # Always init first (apply may run in a different worker than plan)
-            init_result = subprocess.run(
-                ["terraform", "init", "-no-color"],
-                cwd=deploy_dir,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-            )
-
-            if init_result.returncode != 0:
+            init_ok, init_err = self._run_terraform_init(deploy_dir, env)
+            if not init_ok:
                 return False, {
                     "success": False,
-                    "error": f"Terraform init failed: {init_result.stderr or init_result.stdout}",
+                    "error": f"Terraform init failed: {init_err}",
                 }
 
             # Build command with auto-approve and parallelism
@@ -220,6 +300,31 @@ class TerraformExecutor:
             apply_output = result.stdout + result.stderr
             
             if result.returncode != 0:
+                stale_indicators = ("not a valid", "notfound", "does not exist", "validationerror", "invalidparametervalue")
+                combined_err = (apply_output + " " + (result.stderr or "")).lower()
+                state_file = os.path.join(deploy_dir, "terraform.tfstate")
+                if os.path.exists(state_file) and any(ind in combined_err for ind in stale_indicators):
+                    self._clean_stale_state(deploy_dir)
+                    retry_result = subprocess.run(
+                        cmd,
+                        cwd=deploy_dir,
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                        env=env,
+                    )
+                    if retry_result.returncode == 0:
+                        apply_output = retry_result.stdout + retry_result.stderr
+                        outputs = _get_terraform_outputs(deploy_dir, env)
+                        return True, {
+                            "success": True,
+                            "apply_output": apply_output,
+                            "outputs": outputs,
+                        }
+                    else:
+                        apply_output = retry_result.stdout + retry_result.stderr
+                        result = retry_result
+
                 err_msg = _extract_terraform_error(apply_output, result.stderr)
                 return False, {
                     "success": False,

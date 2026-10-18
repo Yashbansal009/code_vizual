@@ -1,96 +1,15 @@
 <!doctype html>
-<html class="dark" lang="en">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cloud Vizual - AI Cloud Infrastructure Designer & IaC Studio</title>
-    <!-- Google Fonts: Inter & JetBrains Mono -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <!-- Material Symbols -->
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
-    <!-- Tailwind CSS with custom configuration -->
-    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-    <script id="tailwind-config">
-      tailwind.config = {
-        darkMode: "class",
-        theme: {
-          extend: {
-            "colors": {
-              "primary-container": "#00f0ff",
-              "inverse-surface": "#e2e2e9",
-              "danger-ruby": "#EF4444",
-              "on-primary": "#00363a",
-              "card-panel": "#131826",
-              "on-primary-container": "#006970",
-              "on-primary-fixed": "#002022",
-              "canvas": "#090B10",
-              "surface-variant": "#33353a",
-              "border-subtle": "rgba(255, 255, 255, 0.08)",
-              "on-surface": "#e2e2e9",
-              "surface-tint": "#00dbe9",
-              "on-surface-variant": "#849495",
-              "sidebar": "#0D111A",
-              "on-background": "#e2e2e9",
-              "surface-dim": "#111318",
-              "surface": "#111318",
-              "surface-container-low": "#1a1b21",
-              "outline": "#3b494b",
-              "surface-container-lowest": "#0c0e13",
-              "primary": "#00f0ff",
-              "border-active": "rgba(0, 240, 255, 0.3)",
-              "surface-container-highest": "#33353a",
-              "surface-container": "#1e1f25",
-              "primary-fixed-dim": "#00dbe9",
-              "background": "#090B10",
-              "surface-bright": "#37393f",
-              "surface-container-high": "#282a2f",
-              "success-emerald": "#10B981",
-              "warning-amber": "#F59E0B"
-            },
-            "borderRadius": {
-              "DEFAULT": "0.25rem",
-              "lg": "0.5rem",
-              "xl": "0.75rem",
-              "full": "9999px"
-            },
-            "spacing": {
-              "xs": "4px",
-              "xl": "32px",
-              "lg": "24px",
-              "gutter": "16px",
-              "sidebar-width": "280px",
-              "md": "16px",
-              "unit": "4px",
-              "sm": "8px"
-            },
-            "fontFamily": {
-              "body-md": ["Inter", "sans-serif"],
-              "body-lg": ["Inter", "sans-serif"],
-              "headline-md": ["Inter", "sans-serif"],
-              "headline-lg": ["Inter", "sans-serif"],
-              "code-sm": ["JetBrains Mono", "monospace"],
-              "label-caps": ["JetBrains Mono", "monospace"],
-              "metric-xl": ["JetBrains Mono", "monospace"],
-              "label-sm": ["JetBrains Mono", "monospace"],
-              "label-md": ["JetBrains Mono", "monospace"]
-            },
-            "fontSize": {
-              "body-md": ["13px", { "lineHeight": "20px", "fontWeight": "400" }],
-              "metric-xl": ["40px", { "lineHeight": "48px", "fontWeight": "700" }],
-              "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
-              "headline-md": ["20px", { "lineHeight": "28px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
-              "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
-              "code-sm": ["12px", { "lineHeight": "18px", "fontWeight": "400" }],
-              "label-caps": ["11px", { "lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "600" }]
-            }
-          }
-        }
-      }
-    </script>
+    <title>Cloud Infrastructure Designer</title>
+    <meta property="og:image" content="https://bolt.new/static/og_default.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://bolt.new/static/og_default.png" />
   </head>
-  <body class="bg-canvas text-on-surface font-body-md overflow-hidden antialiased selection:bg-primary/30">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

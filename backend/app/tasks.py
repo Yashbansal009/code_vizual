@@ -66,6 +66,12 @@ def _patch_terraform_files(raw_files: Optional[Dict[str, str]], deployment: Any)
                 'name_prefix = "rds-sng-"',
                 content,
             )
+            # Prevent S3 bucket name collision: replace static 'bucket = "s3-bucket"' with bucket_prefix
+            content = re.sub(
+                r'bucket\s*=\s*"(s3-bucket|s3|my-bucket|bucket)"',
+                'bucket_prefix = "s3-bucket-"',
+                content,
+            )
             # Ensure auto_minor_version_upgrade is true so AWS chooses supported minor versions
             content = re.sub(
                 r'auto_minor_version_upgrade\s*=\s*false',
@@ -120,6 +126,40 @@ resource "aws_db_subnet_group" "rds_subnet_group" {{
                         r'\1\n  lifecycle {\n    ignore_changes = [\n      engine_version,\n    ]\n  }\2',
                         content,
                     )
+            # Ensure unique subnet CIDRs across all aws_subnet resources in main.tf
+            if 'resource "aws_subnet"' in content:
+                seen_cidrs = set()
+                next_cidr_idx = 3
+
+                def _dedup_subnet_cidr(match):
+                    nonlocal next_cidr_idx
+                    prefix = match.group(1)
+                    curr_cidr = match.group(2)
+                    if curr_cidr in seen_cidrs:
+                        while f"10.0.{next_cidr_idx}.0/24" in seen_cidrs:
+                            next_cidr_idx += 1
+                        curr_cidr = f"10.0.{next_cidr_idx}.0/24"
+                        next_cidr_idx += 1
+                    seen_cidrs.add(curr_cidr)
+                    return f'{prefix}"{curr_cidr}"'
+
+                content = re.sub(
+                    r'(resource\s+"aws_subnet"\s+"[^"]+"\s*\{[\s\S]*?cidr_block\s*=\s*)"([^"]+)"',
+                    _dedup_subnet_cidr,
+                    content,
+                )
+            # Ensure target group health check uses "/" and matcher "200-399"
+            if 'resource "aws_lb_target_group"' in content:
+                content = re.sub(r'path\s*=\s*"/health"', 'path                = "/"', content)
+                if 'matcher' not in content:
+                    content = re.sub(
+                        r'(health_check\s*\{[\s\S]*?interval\s*=\s*\d+)',
+                        r'\1\n    matcher             = "200-399"',
+                        content,
+                    )
+            # Ensure cloudvisual-demo container maps host 80 to container port 8080
+            if 'cloudvisual-demo' in content and '-p 80:80 ' in content:
+                content = content.replace('-p 80:80 ', '-p 80:8080 ')
         patched[fname] = content
     return patched
 
@@ -129,25 +169,55 @@ def _prepare_deployment_dir(executor: TerraformExecutor, db: Any, deployment: An
     import shutil
     deploy_dir = executor.ensure_working_directory(deployment_id)
 
-    # Inherit existing terraform.tfstate from previous deployments of the same architecture
+    # Inherit existing terraform.tfstate from previous deployments of the same architecture ONLY if active and completed
     arch_id = getattr(deployment, "architecture_id", None)
     new_state_file = os.path.join(deploy_dir, "terraform.tfstate")
-    if arch_id and not os.path.exists(new_state_file):
+    active_prev = None
+    if arch_id:
         prev_deps = DeploymentService.list_for_architecture(db, arch_id)
         for prev in prev_deps:
-            if prev.id != deployment_id:
+            if (
+                prev.id != deployment_id
+                and prev.status in (DeploymentStatus.COMPLETED, "completed")
+                and getattr(prev, "apply_status", None) not in ("destroyed", "failed", "destroying")
+            ):
                 prev_state = os.path.join(executor.working_dir, str(prev.id), "terraform.tfstate")
                 if os.path.exists(prev_state) and os.path.getsize(prev_state) > 0:
-                    shutil.copy2(prev_state, new_state_file)
-                    # Also inherit .terraform directory to avoid re-downloading providers
-                    prev_tf_dir = os.path.join(executor.working_dir, str(prev.id), ".terraform")
-                    new_tf_dir = os.path.join(deploy_dir, ".terraform")
-                    if os.path.exists(prev_tf_dir) and not os.path.exists(new_tf_dir):
-                        try:
-                            shutil.copytree(prev_tf_dir, new_tf_dir)
-                        except Exception:
-                            pass
+                    active_prev = prev
                     break
+
+    if active_prev:
+        prev_state = os.path.join(executor.working_dir, str(active_prev.id), "terraform.tfstate")
+        shutil.copy2(prev_state, new_state_file)
+        prev_tf_dir = os.path.join(executor.working_dir, str(active_prev.id), ".terraform")
+        new_tf_dir = os.path.join(deploy_dir, ".terraform")
+        if os.path.exists(prev_tf_dir) and not os.path.exists(new_tf_dir):
+            try:
+                shutil.copytree(prev_tf_dir, new_tf_dir)
+            except Exception:
+                pass
+    else:
+        # No prior active deployment — clean any stale state files or broken provider files left over in deploy_dir
+        for fname in ("terraform.tfstate", "terraform.tfstate.backup", ".terraform.lock.hcl"):
+            fpath = os.path.join(deploy_dir, fname)
+            if os.path.exists(fpath):
+                try:
+                    os.remove(fpath)
+                except OSError:
+                    pass
+        tf_dir = os.path.join(deploy_dir, ".terraform")
+        if os.path.exists(tf_dir):
+            has_broken = False
+            for root, dirs, files in os.walk(tf_dir):
+                for f in files + dirs:
+                    p = os.path.join(root, f)
+                    if os.path.islink(p) and not os.path.exists(p):
+                        has_broken = True
+                        break
+                if has_broken:
+                    break
+            if has_broken:
+                shutil.rmtree(tf_dir, ignore_errors=True)
 
     for filename, content in patched_files.items():
         filepath = os.path.join(deploy_dir, filename)

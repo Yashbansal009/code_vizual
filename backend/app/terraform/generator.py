@@ -224,6 +224,19 @@ output "application_url" {{
   value       = "http://${{aws_s3_bucket_website_configuration.{rname}_website.website_endpoint}}"
 }}''')
                     has_app_url = True
+            else:
+                if not has_app_url:
+                    add_output(f"{rname}_bucket_url", f'''
+output "{rname}_bucket_url" {{
+  description = "S3 Bucket URL"
+  value       = "https://${{aws_s3_bucket.{rname}.bucket_regional_domain_name}}"
+}}''')
+                    add_output("application_url", f'''
+output "application_url" {{
+  description = "Application Live Endpoint"
+  value       = "https://${{aws_s3_bucket.{rname}.bucket_regional_domain_name}}"
+}}''')
+                    has_app_url = True
         elif rtype in ("aws_rds_instance", "aws_db_instance"):
             add_output(f"{rname}_endpoint", f'''
 output "{rname}_endpoint" {{
@@ -245,16 +258,19 @@ def _generate_main_tf(architecture: ArchitectureSchema, arch_id: Optional[int] =
         lines.append(f'# Application: {architecture.application.name}')
     lines.append('')
 
-    # Auto-provision base VPC / Subnets if architecture has compute/network resources but no explicit VPC/subnets
+    # Always auto-provision base VPC + subnets so all resource generators
+    # (EC2, RDS, ALB, etc.) can safely reference aws_vpc.main and
+    # aws_subnet.main / aws_subnet.subnet_b.
+    # User-placed VPC/Subnet canvas nodes get DIFFERENT resource names
+    # (based on their label), so there is no naming conflict.
     provider_types = {r.provider_type for r in architecture.resources}
     needs_network = bool(provider_types & {
         "aws_instance", "aws_autoscaling_group", "aws_lb",
-        "aws_rds_instance", "aws_db_instance", "aws_security_group", "aws_subnet"
+        "aws_rds_instance", "aws_db_instance", "aws_security_group",
+        "aws_ecs_service", "aws_eks_cluster",
     })
-    has_custom_vpc = "aws_vpc" in provider_types
-    has_custom_subnet = "aws_subnet" in provider_types
 
-    if needs_network and not has_custom_vpc:
+    if needs_network:
         lines.append('''# --- Base VPC Auto-Provisioned ---
 resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
@@ -269,7 +285,7 @@ resource "aws_vpc" "main" {
 }
 ''')
 
-    if needs_network and not has_custom_subnet:
+    if needs_network:
         lines.append('''# --- Base Subnets & Routing Auto-Provisioned ---
 resource "aws_subnet" "main" {
   vpc_id                  = aws_vpc.main.id
@@ -472,6 +488,7 @@ data "aws_ami" "amazon_linux" {
     unsupported = []
     seen_ids = set()
     seen_type_names = set()
+    allocated_cidrs = {"10.0.1.0/24", "10.0.2.0/24"} if needs_network else set()
 
     for resource in architecture.resources:
         if resource.id in seen_ids:
@@ -494,6 +511,18 @@ data "aws_ami" "amazon_linux" {
             "provider_type": resource.provider_type,
             "properties": dict(resource.properties or {}),
         }
+
+        # For subnets, ensure unique CIDR block within VPC (never collide with base 10.0.1.0/24 or 10.0.2.0/24)
+        if resource.provider_type == "aws_subnet":
+            cidr = r_dict["properties"].get("cidr_block") or r_dict["properties"].get("cidr")
+            if not cidr or cidr in allocated_cidrs:
+                subnet_num = 3
+                while f"10.0.{subnet_num}.0/24" in allocated_cidrs:
+                    subnet_num += 1
+                cidr = f"10.0.{subnet_num}.0/24"
+            allocated_cidrs.add(cidr)
+            r_dict["properties"]["cidr_block"] = cidr
+            r_dict["properties"]["cidr"] = cidr
 
         # If architecture has application metadata and resource doesn't specify one, propagate it
         if (

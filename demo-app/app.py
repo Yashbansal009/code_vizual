@@ -7,7 +7,7 @@ import datetime
 class AppHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
         
         hostname = os.uname().nodename if hasattr(os, 'uname') else os.environ.get('COMPUTERNAME', 'unknown')
@@ -53,7 +53,7 @@ class AppHandler(BaseHTTPRequestHandler):
 <body>
     <div class="card">
         <div class="badge">DEPLOYED VIA CLOUDVISUAL</div>
-        <h1>🚀 Hello from Cloud!</h1>
+        <h1>Hello from Cloud!</h1>
         <p class="info">Host: <span>{hostname}</span></p>
         <p class="info">Time: <span>{datetime.datetime.now().isoformat()}</span></p>
         <p class="info">Port: <span>8080</span></p>

@@ -30,6 +30,7 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/node_modules.zip
+frontend_backup/
 
 # TypeScript build artifacts
 *.tsbuildinfo
