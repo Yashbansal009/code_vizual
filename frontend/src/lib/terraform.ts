@@ -17,6 +17,107 @@ export interface TerraformBundle {
   allFiles: Record<string, string>;
 }
 
+export interface AmiDefinition {
+  dataSource: string;
+  owners: string[];
+  filterValues: string[];
+}
+
+export const AMI_CONFIGS: Record<string, AmiDefinition> = {
+  'amazon-linux-2023': {
+    dataSource: 'amazon_linux_2023',
+    owners: ['amazon'],
+    filterValues: ['al2023-ami-*-x86_64'],
+  },
+  'amazon-linux-2': {
+    dataSource: 'amazon_linux_2',
+    owners: ['amazon'],
+    filterValues: ['amzn2-ami-hvm-*-x86_64-gp2'],
+  },
+  'ubuntu-24.04': {
+    dataSource: 'ubuntu_24_04',
+    owners: ['099720109477'],
+    filterValues: ['ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*', 'ubuntu/images/hvm-ssd/ubuntu-noble-24.04-amd64-server-*'],
+  },
+  'ubuntu-22.04': {
+    dataSource: 'ubuntu_22_04',
+    owners: ['099720109477'],
+    filterValues: ['ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*'],
+  },
+  'ubuntu-20.04': {
+    dataSource: 'ubuntu_20_04',
+    owners: ['099720109477'],
+    filterValues: ['ubuntu/images/hvm-ssd/ubuntu-focal-20.04-amd64-server-*'],
+  },
+  'windows-2025': {
+    dataSource: 'windows_2025',
+    owners: ['amazon'],
+    filterValues: ['Windows_Server-2025-English-Full-Base-*'],
+  },
+  'windows-2022': {
+    dataSource: 'windows_2022',
+    owners: ['amazon'],
+    filterValues: ['Windows_Server-2022-English-Full-Base-*'],
+  },
+  'windows-2019': {
+    dataSource: 'windows_2019',
+    owners: ['amazon'],
+    filterValues: ['Windows_Server-2019-English-Full-Base-*'],
+  },
+  'rhel-9': {
+    dataSource: 'rhel_9',
+    owners: ['309956199498'],
+    filterValues: ['RHEL-9.*_HVM-*-x86_64-*'],
+  },
+  'rhel-8': {
+    dataSource: 'rhel_8',
+    owners: ['309956199498'],
+    filterValues: ['RHEL-8.*_HVM-*-x86_64-*'],
+  },
+  'debian-12': {
+    dataSource: 'debian_12',
+    owners: ['136693071363'],
+    filterValues: ['debian-12-amd64-*'],
+  },
+  'debian-11': {
+    dataSource: 'debian_11',
+    owners: ['136693071363'],
+    filterValues: ['debian-11-amd64-*'],
+  },
+  'sles-15': {
+    dataSource: 'sles_15',
+    owners: ['013907871322'],
+    filterValues: ['suse-sles-15-sp*-v*-x86_64*'],
+  },
+  'macos-15': {
+    dataSource: 'macos_15',
+    owners: ['amazon'],
+    filterValues: ['amzn-ec2-macos-15.*-x86_64*'],
+  },
+  'macos-14': {
+    dataSource: 'macos_14',
+    owners: ['amazon'],
+    filterValues: ['amzn-ec2-macos-14.*-x86_64*'],
+  },
+};
+
+const AMI_ALIASES: Record<string, string> = {
+  'amazon-linux': 'amazon-linux-2023',
+  'ubuntu': 'ubuntu-24.04',
+  'windows': 'windows-2022',
+  'rhel': 'rhel-9',
+  'debian': 'debian-12',
+  'suse': 'sles-15',
+  'macos': 'macos-14',
+};
+
+export function resolveAmiKey(ami?: string): string {
+  if (!ami) return 'amazon-linux-2023';
+  if (AMI_CONFIGS[ami]) return ami;
+  if (AMI_ALIASES[ami]) return AMI_ALIASES[ami];
+  return 'amazon-linux-2023';
+}
+
 export function generateTerraform(
   nodes: ResourceNode[],
   connections: Connection[]
@@ -115,13 +216,14 @@ export function generateTerraform(
 
       case 'ec2':
         mainLines.push(`resource "aws_instance" "${ref}" {`);
-        // Always use the data source — catalog values like 'amazon-linux-2023'
-        // are NOT valid AMI IDs. The data source resolves region-specific AMIs.
-        const ami = String(node.config.ami ?? 'amazon-linux-2023');
-        if (ami === 'ubuntu-24.04') {
-          mainLines.push('  ami           = data.aws_ami.ubuntu.id');
+        // Dynamic AMI resolution based on configured OS/AMI
+        const rawAmi = String(node.config.ami ?? 'amazon-linux-2023');
+        if (rawAmi.startsWith('ami-')) {
+          mainLines.push(`  ami           = "${rawAmi}"`);
         } else {
-          mainLines.push('  ami           = data.aws_ami.amazon_linux.id');
+          const resolved = resolveAmiKey(rawAmi);
+          const dsName = AMI_CONFIGS[resolved]?.dataSource ?? 'amazon_linux_2023';
+          mainLines.push(`  ami           = data.aws_ami.${dsName}.id`);
         }
         mainLines.push(`  instance_type = "${node.config.instance_type ?? 't3.micro'}"`);
         if (node.config.associate_public_ip !== undefined) {
@@ -229,7 +331,14 @@ export function generateTerraform(
 
       case 'asg':
         mainLines.push(`resource "aws_launch_template" "${ref}_lt" {`);
-        mainLines.push(`  image_id      = data.aws_ami.amazon_linux.id`);
+        const asgRawAmi = String(node.config.ami ?? 'amazon-linux-2023');
+        if (asgRawAmi.startsWith('ami-')) {
+          mainLines.push(`  image_id      = "${asgRawAmi}"`);
+        } else {
+          const resolvedAsgAmi = resolveAmiKey(asgRawAmi);
+          const asgDsName = AMI_CONFIGS[resolvedAsgAmi]?.dataSource ?? 'amazon_linux_2023';
+          mainLines.push(`  image_id      = data.aws_ami.${asgDsName}.id`);
+        }
         mainLines.push(`  instance_type = "${node.config.instance_type ?? 't3.micro'}"`);
         mainLines.push('  tags = merge(local.common_tags, {');
         mainLines.push(`    Name = "${node.name}-lt"`);
@@ -1041,25 +1150,31 @@ export function generateTerraform(
 
   // AMI data sources if any ec2/asg exists
   if (nodes.some((n) => n.kind === 'ec2' || n.kind === 'asg')) {
-    mainLines.push('data "aws_ami" "amazon_linux" {');
-    mainLines.push('  most_recent = true');
-    mainLines.push('  owners      = ["amazon"]');
-    mainLines.push('  filter {');
-    mainLines.push('    name   = "name"');
-    mainLines.push('    values = ["al2023-ami-*-x86_64"]');
-    mainLines.push('  }');
-    mainLines.push('}');
-    mainLines.push('');
-    if (nodes.some((n) => n.config.ami === 'ubuntu-24.04')) {
-      mainLines.push('data "aws_ami" "ubuntu" {');
-      mainLines.push('  most_recent = true');
-      mainLines.push('  owners      = ["099720109477"]');
-      mainLines.push('  filter {');
-      mainLines.push('    name   = "name"');
-      mainLines.push('    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-24.04-amd64-server-*"]');
-      mainLines.push('  }');
-      mainLines.push('}');
-      mainLines.push('');
+    const usedAmiKeys = new Set<string>();
+    for (const n of nodes) {
+      if (n.kind === 'ec2' || n.kind === 'asg') {
+        const raw = String(n.config.ami ?? 'amazon-linux-2023');
+        if (!raw.startsWith('ami-')) {
+          usedAmiKeys.add(resolveAmiKey(raw));
+        }
+      }
+    }
+    if (usedAmiKeys.size === 0) {
+      usedAmiKeys.add('amazon-linux-2023');
+    }
+    for (const key of Array.from(usedAmiKeys).sort()) {
+      const conf = AMI_CONFIGS[key];
+      if (conf) {
+        mainLines.push(`data "aws_ami" "${conf.dataSource}" {`);
+        mainLines.push('  most_recent = true');
+        mainLines.push(`  owners      = ${JSON.stringify(conf.owners)}`);
+        mainLines.push('  filter {');
+        mainLines.push('    name   = "name"');
+        mainLines.push(`    values = ${JSON.stringify(conf.filterValues)}`);
+        mainLines.push('  }');
+        mainLines.push('}');
+        mainLines.push('');
+      }
     }
   }
 

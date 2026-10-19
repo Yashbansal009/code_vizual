@@ -201,25 +201,122 @@ fi
     return ""
 
 
+AMI_DEFINITIONS = {
+    "amazon-linux-2023": {
+        "data_source": "amazon_linux_2023",
+        "owners": ["amazon"],
+        "filter_values": ["al2023-ami-*-x86_64"],
+    },
+    "amazon-linux-2": {
+        "data_source": "amazon_linux_2",
+        "owners": ["amazon"],
+        "filter_values": ["amzn2-ami-hvm-*-x86_64-gp2"],
+    },
+    "ubuntu-24.04": {
+        "data_source": "ubuntu_24_04",
+        "owners": ["099720109477"],
+        "filter_values": [
+            "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*",
+            "ubuntu/images/hvm-ssd/ubuntu-noble-24.04-amd64-server-*",
+        ],
+    },
+    "ubuntu-22.04": {
+        "data_source": "ubuntu_22_04",
+        "owners": ["099720109477"],
+        "filter_values": ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"],
+    },
+    "ubuntu-20.04": {
+        "data_source": "ubuntu_20_04",
+        "owners": ["099720109477"],
+        "filter_values": ["ubuntu/images/hvm-ssd/ubuntu-focal-20.04-amd64-server-*"],
+    },
+    "windows-2025": {
+        "data_source": "windows_2025",
+        "owners": ["amazon"],
+        "filter_values": ["Windows_Server-2025-English-Full-Base-*"],
+    },
+    "windows-2022": {
+        "data_source": "windows_2022",
+        "owners": ["amazon"],
+        "filter_values": ["Windows_Server-2022-English-Full-Base-*"],
+    },
+    "windows-2019": {
+        "data_source": "windows_2019",
+        "owners": ["amazon"],
+        "filter_values": ["Windows_Server-2019-English-Full-Base-*"],
+    },
+    "rhel-9": {
+        "data_source": "rhel_9",
+        "owners": ["309956199498"],
+        "filter_values": ["RHEL-9.*_HVM-*-x86_64-*"],
+    },
+    "rhel-8": {
+        "data_source": "rhel_8",
+        "owners": ["309956199498"],
+        "filter_values": ["RHEL-8.*_HVM-*-x86_64-*"],
+    },
+    "debian-12": {
+        "data_source": "debian_12",
+        "owners": ["136693071363"],
+        "filter_values": ["debian-12-amd64-*"],
+    },
+    "debian-11": {
+        "data_source": "debian_11",
+        "owners": ["136693071363"],
+        "filter_values": ["debian-11-amd64-*"],
+    },
+    "sles-15": {
+        "data_source": "sles_15",
+        "owners": ["013907871322"],
+        "filter_values": ["suse-sles-15-sp*-v*-x86_64*"],
+    },
+    "macos-15": {
+        "data_source": "macos_15",
+        "owners": ["amazon"],
+        "filter_values": ["amzn-ec2-macos-15.*-x86_64*"],
+    },
+    "macos-14": {
+        "data_source": "macos_14",
+        "owners": ["amazon"],
+        "filter_values": ["amzn-ec2-macos-14.*-x86_64*"],
+    },
+}
+
+AMI_ALIASES = {
+    "amazon-linux": "amazon-linux-2023",
+    "amazon-linux-2022": "amazon-linux-2023",
+    "ubuntu": "ubuntu-24.04",
+    "windows": "windows-2022",
+    "rhel": "rhel-9",
+    "debian": "debian-12",
+    "suse": "sles-15",
+    "macos": "macos-14",
+}
+
+
+def resolve_ami_key(ami: str = "") -> str:
+    if not ami:
+        return "amazon-linux-2023"
+    cleaned = str(ami).strip().lower()
+    if cleaned in AMI_DEFINITIONS:
+        return cleaned
+    if cleaned in AMI_ALIASES:
+        return AMI_ALIASES[cleaned]
+    return "amazon-linux-2023"
+
+
 def aws_instance(resource: Dict[str, Any]) -> str:
     name = _resource_name(resource["name"])
     props = resource.get("properties", {})
     instance_type = props.get("instance_type", "t3.medium")
-    ami = props.get("ami", "")
-    # Use the dynamic AMI data source for any non-literal AMI value.
-    # A real AMI ID always starts with "ami-". Catalog labels like
-    # "amazon-linux-2023", "ubuntu-24.04", etc. are NOT valid AMI IDs.
-    AMI_LIKE_VALUES = {
-        "", "var.ami_id", "amazon-linux-2023", "amazon-linux-2",
-        "amazon-linux-2022", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-20.04",
-        "amazon-linux", "ubuntu", "windows",
-    }
-    if (not ami
-            or ami in AMI_LIKE_VALUES
-            or not ami.startswith("ami-")):
-        ami_value = "data.aws_ami.amazon_linux.id"
-    else:
+    ami = str(props.get("ami", "")).strip()
+
+    if ami and ami.startswith("ami-"):
         ami_value = f'"{ami}"'
+    else:
+        resolved_key = resolve_ami_key(ami)
+        ds_name = AMI_DEFINITIONS.get(resolved_key, {}).get("data_source", "amazon_linux_2023")
+        ami_value = f"data.aws_ami.{ds_name}.id"
 
     user_data_script = _generate_ec2_user_data(props)
     user_data_block = ""

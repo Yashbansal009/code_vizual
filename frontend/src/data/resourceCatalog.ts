@@ -119,13 +119,33 @@ export const RESOURCE_CATALOG: Record<ResourceKind, ResourceMeta> = {
       },
       {
         key: 'ami',
-        label: 'AMI',
+        label: 'Operating System (AMI)',
         type: 'select',
         default: 'amazon-linux-2023',
+        help: 'Operating system and AMI image for the instance',
         options: [
-          { label: 'Amazon Linux 2023', value: 'amazon-linux-2023' },
-          { label: 'Ubuntu 24.04 LTS', value: 'ubuntu-24.04' },
-          { label: 'Amazon Linux 2', value: 'amazon-linux-2' },
+          // Amazon Linux
+          { label: 'Amazon Linux 2023 (Recommended)', value: 'amazon-linux-2023', group: 'Amazon Linux' },
+          { label: 'Amazon Linux 2', value: 'amazon-linux-2', group: 'Amazon Linux' },
+          // Ubuntu
+          { label: 'Ubuntu Server 24.04 LTS (Noble)', value: 'ubuntu-24.04', group: 'Ubuntu' },
+          { label: 'Ubuntu Server 22.04 LTS (Jammy)', value: 'ubuntu-22.04', group: 'Ubuntu' },
+          { label: 'Ubuntu Server 20.04 LTS (Focal)', value: 'ubuntu-20.04', group: 'Ubuntu' },
+          // Windows Server
+          { label: 'Windows Server 2025 Base', value: 'windows-2025', group: 'Windows Server' },
+          { label: 'Windows Server 2022 Base', value: 'windows-2022', group: 'Windows Server' },
+          { label: 'Windows Server 2019 Base', value: 'windows-2019', group: 'Windows Server' },
+          // Red Hat Enterprise Linux
+          { label: 'Red Hat Enterprise Linux 9 (RHEL 9)', value: 'rhel-9', group: 'Red Hat Enterprise Linux' },
+          { label: 'Red Hat Enterprise Linux 8 (RHEL 8)', value: 'rhel-8', group: 'Red Hat Enterprise Linux' },
+          // Debian
+          { label: 'Debian 12 (Bookworm)', value: 'debian-12', group: 'Debian' },
+          { label: 'Debian 11 (Bullseye)', value: 'debian-11', group: 'Debian' },
+          // SUSE Linux
+          { label: 'SUSE Linux Enterprise Server 15 (SLES 15)', value: 'sles-15', group: 'SUSE Linux' },
+          // macOS
+          { label: 'macOS 15 Sequoia (Metal)', value: 'macos-15', group: 'macOS' },
+          { label: 'macOS 14 Sonoma (Metal)', value: 'macos-14', group: 'macOS' },
         ],
       },
       {

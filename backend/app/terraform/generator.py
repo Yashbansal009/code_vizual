@@ -6,6 +6,7 @@ outputs.tf, providers.tf, versions.tf).
 The LLM never generates the final Terraform.
 Same input always produces the same output.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -14,7 +15,13 @@ from typing import Optional
 
 from app.schemas.architecture import ArchitectureSchema
 from app.terraform.schemas import TerraformFiles, TerraformResult
-from app.terraform.aws_resources import RESOURCE_GENERATORS, UNSUPPORTED_TYPES, _resource_name
+from app.terraform.aws_resources import (
+    RESOURCE_GENERATORS,
+    UNSUPPORTED_TYPES,
+    _resource_name,
+    AMI_DEFINITIONS,
+    resolve_ami_key,
+)
 
 
 def _generate_providers_tf(architecture: ArchitectureSchema) -> str:
@@ -473,6 +480,33 @@ resource "aws_security_group" "lb_sg" {
 ''')
 
     if has_ec2_or_asg:
+        used_amis = set()
+        for resource in architecture.resources:
+            if resource.provider_type in ("aws_instance", "aws_autoscaling_group"):
+                r_ami = str((resource.properties or {}).get("ami", "")).strip()
+                if not r_ami.startswith("ami-"):
+                    used_amis.add(resolve_ami_key(r_ami))
+        if not used_amis:
+            used_amis.add("amazon-linux-2023")
+
+        for ami_key in sorted(used_amis):
+            if ami_key in AMI_DEFINITIONS:
+                defn = AMI_DEFINITIONS[ami_key]
+                owners_json = json.dumps(defn["owners"])
+                values_json = json.dumps(defn["filter_values"])
+                lines.append(f'''# --- Dynamic AMI for {ami_key} ---
+data "aws_ami" "{defn["data_source"]}" {{
+  most_recent = true
+  owners      = {owners_json}
+
+  filter {{
+    name   = "name"
+    values = {values_json}
+  }}
+}}
+''')
+
+        # Fallback alias for backward compatibility
         lines.append('''# --- Dynamic Amazon Linux AMI (Region Agnostic) ---
 data "aws_ami" "amazon_linux" {
   most_recent = true

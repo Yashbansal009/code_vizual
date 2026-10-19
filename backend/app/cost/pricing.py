@@ -120,3 +120,44 @@ def get_alb_cost(region: str) -> float:
 
 def get_cloudwatch_cost(region: str) -> float:
     return CLOUDWATCH_MONTHLY.get(region, CLOUDWATCH_DEFAULT)
+
+
+OS_DISPLAY_NAMES = {
+    "amazon-linux-2023": "Amazon Linux 2023",
+    "amazon-linux-2": "Amazon Linux 2",
+    "ubuntu-24.04": "Ubuntu 24.04 LTS",
+    "ubuntu-22.04": "Ubuntu 22.04 LTS",
+    "ubuntu-20.04": "Ubuntu 20.04 LTS",
+    "windows-2025": "Windows Server 2025",
+    "windows-2022": "Windows Server 2022",
+    "windows-2019": "Windows Server 2019",
+    "rhel-9": "Red Hat Enterprise Linux 9",
+    "rhel-8": "Red Hat Enterprise Linux 8",
+    "debian-12": "Debian 12",
+    "debian-11": "Debian 11",
+    "sles-15": "SUSE Linux Enterprise Server 15",
+    "macos-15": "macOS 15",
+    "macos-14": "macOS 14",
+}
+
+
+def get_os_display_name(ami: str = "") -> str:
+    if not ami:
+        return "Linux"
+    cleaned = ami.lower().strip()
+    if cleaned in OS_DISPLAY_NAMES:
+        return OS_DISPLAY_NAMES[cleaned]
+    if "windows" in cleaned:
+        return "Windows Server"
+    if "ubuntu" in cleaned:
+        return "Ubuntu Linux"
+    if "rhel" in cleaned or "redhat" in cleaned:
+        return "RHEL"
+    if "debian" in cleaned:
+        return "Debian Linux"
+    if "sles" in cleaned or "suse" in cleaned:
+        return "SUSE Linux"
+    if "macos" in cleaned or "mac" in cleaned:
+        return "macOS"
+    return "Linux"
+

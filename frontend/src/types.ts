@@ -48,11 +48,17 @@ export interface Connection {
   label?: string;
 }
 
+export interface ConfigOption {
+  label: string;
+  value: string;
+  group?: string;
+}
+
 export interface ConfigField {
   key: string;
   label: string;
-  type: 'select' | 'text' | 'number' | 'boolean' | 'textarea';
-  options?: { label: string; value: string }[];
+  type: 'select' | 'text' | 'number' | 'boolean' | 'textarea' | 'password';
+  options?: ConfigOption[];
   default: string | number | boolean;
   help?: string;
 }

@@ -16,7 +16,7 @@ const KIND_KEYWORDS: { kind: ResourceKind; words: string[] }[] = [
   { kind: 'subnet', words: ['subnet', 'subnets', 'private subnet', 'public subnet'] },
   { kind: 'alb', words: ['load balancer', 'alb', 'load balancing', 'lb', 'application load balancer'] },
   { kind: 'cloudfront', words: ['cloudfront', 'cdn', 'content delivery', 'edge'] },
-  { kind: 'ec2', words: ['ec2', 'instance', 'server', 'virtual machine', 'vm', 'web server'] },
+  { kind: 'ec2', words: ['ec2', 'instance', 'server', 'virtual machine', 'vm', 'web server', 'windows server', 'ubuntu server', 'linux server'] },
   { kind: 'asg', words: ['auto scaling', 'autoscaling', 'asg', 'scaling group', 'scale'] },
   { kind: 'lambda', words: ['lambda', 'function', 'serverless', 'faas'] },
   { kind: 'rds', words: ['rds', 'database', 'db', 'postgres', 'postgresql', 'mysql', 'mariadb', 'relational'] },

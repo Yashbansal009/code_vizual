@@ -32,9 +32,17 @@ def estimate(architecture: ArchitectureSchema) -> CostEstimate:
 
         if rtype == "aws_instance":
             instance_type = props.get("instance_type", "t3.medium")
-            cost = p.get_ec2_cost(region, instance_type)
+            ami = str(props.get("ami", "")).lower()
+            base_ec2 = p.get_ec2_cost(region, instance_type)
+            os_name = p.get_os_display_name(ami)
+            multiplier = 1.0
+            if "windows" in ami:
+                multiplier = 1.4  # Windows Server OS license premium
+            elif "rhel" in ami or "sles" in ami:
+                multiplier = 1.25  # Commercial Linux license premium
+            cost = base_ec2 * multiplier
             category = "compute"
-            desc = f"EC2 {instance_type} — On-Demand Linux, 730 hrs/month"
+            desc = f"EC2 {instance_type} — On-Demand {os_name}, 730 hrs/month"
 
         elif rtype == "aws_autoscaling_group":
             instance_type = props.get("instance_type", "t3.medium")

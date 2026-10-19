@@ -1,3 +1,4 @@
+
 import type { ResourceNode, Connection } from '@/types';
 
 export interface AWSCredentials {
@@ -65,39 +66,39 @@ export function toBackendArchitecture(
 ): BackendArchitecturePayload {
   const kindToProviderType: Record<string, { type: string; provider_type: string }> = {
     // Networking
-    vpc:                 { type: 'networking',     provider_type: 'aws_vpc' },
-    subnet:              { type: 'networking',     provider_type: 'aws_subnet' },
-    igw:                 { type: 'networking',     provider_type: 'aws_internet_gateway' },
-    nat_gateway:         { type: 'networking',     provider_type: 'aws_nat_gateway' },
-    alb:                 { type: 'load_balancer',  provider_type: 'aws_lb' },
-    apigateway:          { type: 'networking',     provider_type: 'aws_apigatewayv2_api' },
-    cloudfront:          { type: 'networking',     provider_type: 'aws_cloudfront_distribution' },
-    route53:             { type: 'networking',     provider_type: 'aws_route53_zone' },
+    vpc: { type: 'networking', provider_type: 'aws_vpc' },
+    subnet: { type: 'networking', provider_type: 'aws_subnet' },
+    igw: { type: 'networking', provider_type: 'aws_internet_gateway' },
+    nat_gateway: { type: 'networking', provider_type: 'aws_nat_gateway' },
+    alb: { type: 'load_balancer', provider_type: 'aws_lb' },
+    apigateway: { type: 'networking', provider_type: 'aws_apigatewayv2_api' },
+    cloudfront: { type: 'networking', provider_type: 'aws_cloudfront_distribution' },
+    route53: { type: 'networking', provider_type: 'aws_route53_zone' },
     // Compute
-    ec2:                 { type: 'compute',        provider_type: 'aws_instance' },
-    asg:                 { type: 'compute',        provider_type: 'aws_autoscaling_group' },
-    lambda:              { type: 'compute',        provider_type: 'aws_lambda_function' },
-    ecs:                 { type: 'compute',        provider_type: 'aws_ecs_service' },
-    eks:                 { type: 'compute',        provider_type: 'aws_eks_cluster' },
-    ecr:                 { type: 'compute',        provider_type: 'aws_ecr_repository' },
+    ec2: { type: 'compute', provider_type: 'aws_instance' },
+    asg: { type: 'compute', provider_type: 'aws_autoscaling_group' },
+    lambda: { type: 'compute', provider_type: 'aws_lambda_function' },
+    ecs: { type: 'compute', provider_type: 'aws_ecs_service' },
+    eks: { type: 'compute', provider_type: 'aws_eks_cluster' },
+    ecr: { type: 'compute', provider_type: 'aws_ecr_repository' },
     // Messaging
-    sqs:                 { type: 'compute',        provider_type: 'aws_sqs_queue' },
-    sns:                 { type: 'compute',        provider_type: 'aws_sns_topic' },
-    kinesis:             { type: 'compute',        provider_type: 'aws_kinesis_stream' },
+    sqs: { type: 'compute', provider_type: 'aws_sqs_queue' },
+    sns: { type: 'compute', provider_type: 'aws_sns_topic' },
+    kinesis: { type: 'compute', provider_type: 'aws_kinesis_stream' },
     // Database
-    rds:                 { type: 'database',       provider_type: 'aws_rds_instance' },
-    dynamodb:            { type: 'database',       provider_type: 'aws_dynamodb_table' },
-    elasticache:         { type: 'database',       provider_type: 'aws_elasticache_cluster' },
-    elasticsearchservice:{ type: 'database',       provider_type: 'aws_opensearch_domain' },
+    rds: { type: 'database', provider_type: 'aws_rds_instance' },
+    dynamodb: { type: 'database', provider_type: 'aws_dynamodb_table' },
+    elasticache: { type: 'database', provider_type: 'aws_elasticache_cluster' },
+    elasticsearchservice: { type: 'database', provider_type: 'aws_opensearch_domain' },
     // Storage
-    s3:                  { type: 'storage',        provider_type: 'aws_s3_bucket' },
+    s3: { type: 'storage', provider_type: 'aws_s3_bucket' },
     // Security
-    iam:                 { type: 'security',       provider_type: 'aws_iam_role' },
-    security_group:      { type: 'security',       provider_type: 'aws_security_group' },
-    cognito:             { type: 'security',       provider_type: 'aws_cognito_user_pool' },
-    secrets_manager:     { type: 'security',       provider_type: 'aws_secretsmanager_secret' },
-    waf:                 { type: 'security',       provider_type: 'aws_wafv2_web_acl' },
-    cloudwatch:          { type: 'security',       provider_type: 'aws_cloudwatch_metric_alarm' },
+    iam: { type: 'security', provider_type: 'aws_iam_role' },
+    security_group: { type: 'security', provider_type: 'aws_security_group' },
+    cognito: { type: 'security', provider_type: 'aws_cognito_user_pool' },
+    secrets_manager: { type: 'security', provider_type: 'aws_secretsmanager_secret' },
+    waf: { type: 'security', provider_type: 'aws_wafv2_web_acl' },
+    cloudwatch: { type: 'security', provider_type: 'aws_cloudwatch_metric_alarm' },
   };
 
   const resources = nodes.map((node) => {
@@ -125,7 +126,7 @@ export function toBackendArchitecture(
       properties.allocated_storage = Number(properties.allocated_storage || 20);
     } else if (node.kind === 'ec2') {
       properties.instance_type = properties.instance_type || 't3.micro';
-      properties.ami = properties.ami || 'ami-0c55b159cbfafe1f0';
+      properties.ami = properties.ami || (node.config?.ami as string) || 'amazon-linux-2023';
       properties.app_port = 80;
     } else if (node.kind === 'alb') {
       properties.port = Number(properties.port || 80);

@@ -95,9 +95,29 @@ export function PropertiesPanel({ node, onUpdate, onRename, onDelete, onClose }:
                   onChange={(e) => onUpdate(node.id, { ...node.config, [field.key]: e.target.value })}
                   className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-sky-500 transition-colors"
                 >
-                  {field.options?.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
+                  {(() => {
+                    const hasGroups = field.options?.some((opt) => opt.group);
+                    if (!hasGroups) {
+                      return field.options?.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ));
+                    }
+                    const groups: Record<string, typeof field.options> = {};
+                    field.options?.forEach((opt) => {
+                      const g = opt.group || 'Other';
+                      if (!groups[g]) groups[g] = [];
+                      groups[g]!.push(opt);
+                    });
+                    return Object.entries(groups).map(([groupName, opts]) => (
+                      <optgroup key={groupName} label={groupName} className="bg-slate-900 text-slate-300 font-semibold">
+                        {opts?.map((opt) => (
+                          <option key={opt.value} value={opt.value} className="bg-slate-800 text-slate-100 font-normal">
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ));
+                  })()}
                 </select>
               ) : field.type === 'boolean' ? (
                 <button
