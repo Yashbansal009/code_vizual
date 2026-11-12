@@ -158,55 +158,50 @@ export default function App() {
     refreshAIStatus();
   }, [refreshAIStatus]);
 
-  // AI generate → queries Ollama (backend) with seamless fallback to heuristic parser
+  // Generate a visual proposal from the description; Ollama is optional.
   const handleAIGenerate = useCallback(async (prompt: string) => {
     setIsAIGenerating(true);
     setAiExplanation(null);
     setAiWarnings([]);
-    flashStatus('Querying Ollama AI...', 'info');
+    flashStatus(aiStatus?.available === false ? 'Generating architecture locally...' : 'Generating architecture...', 'info');
 
     try {
       const region = ws.active?.region || 'ap-south-1';
-      // 1. Attempt real generative AI via Ollama backend
-      const aiResult = await ArchitectureService.generateArchitectureWithAI(prompt, region);
-
-      if (aiResult.success && aiResult.nodes.length > 0) {
-        setPendingGraph({ nodes: aiResult.nodes, connections: aiResult.connections });
-        setAiExplanation(aiResult.explanation || null);
-        setAiWarnings(aiResult.warnings || []);
-        flashStatus(
-          `Ollama generated ${aiResult.nodes.length} resources (${aiResult.model_used || 'AI'}) — review below`,
-          'success'
-        );
-        return;
+      if (aiStatus?.available !== false) {
+        const aiResult = await ArchitectureService.generateArchitectureWithAI(prompt, region);
+        if (aiResult.success && aiResult.nodes.length > 0) {
+          setPendingGraph({ nodes: aiResult.nodes, connections: aiResult.connections });
+          setAiExplanation(aiResult.explanation || null);
+          setAiWarnings(aiResult.warnings || []);
+          flashStatus(`Generated ${aiResult.nodes.length} resources — review and accept to add them`, 'success');
+          return true;
+        }
       }
 
-      // 2. Fall back to local regex/heuristic parser
       const graph = parseToGraph(prompt, { x: 80, y: 80 });
       if (graph.nodes.length === 0) {
-        flashStatus(aiResult.error || 'Could not parse architecture from prompt', 'error');
-        return;
+        flashStatus('No architecture components recognized. Try describing a web app, database, load balancer, or static website.', 'error');
+        return false;
       }
       setPendingGraph(graph);
-      setAiExplanation(
-        aiResult.error
-          ? `Generated via fallback parser (Ollama offline: ${aiResult.error}). Start Ollama for neural architecture reasoning.`
-          : 'Generated via fallback parser.'
-      );
-      flashStatus(`AI generated ${graph.nodes.length} resources (fallback parser) — review below`, 'info');
+      setAiExplanation('Generated locally from your description. Review the proposed resources and connections before accepting.');
+      flashStatus(`Generated ${graph.nodes.length} resources locally — review and accept to add them`, 'success');
+      return true;
     } catch {
       const graph = parseToGraph(prompt, { x: 80, y: 80 });
       if (graph.nodes.length > 0) {
         setPendingGraph(graph);
-        setAiExplanation('Generated via fallback parser.');
-        flashStatus(`AI generated ${graph.nodes.length} resources (fallback parser) — review below`, 'info');
+        setAiExplanation('Generated locally from your description. Review the proposed resources and connections before accepting.');
+        flashStatus(`Generated ${graph.nodes.length} resources locally — review and accept to add them`, 'success');
+        return true;
       } else {
-        flashStatus('Could not parse architecture from prompt', 'error');
+        flashStatus('No architecture components recognized. Try describing a web app, database, load balancer, or static website.', 'error');
+        return false;
       }
     } finally {
       setIsAIGenerating(false);
     }
-  }, [ws.active?.region, flashStatus]);
+  }, [aiStatus?.available, ws.active?.region, flashStatus]);
 
   const handleAIAccept = useCallback(() => {
     if (!pendingGraph) return;
@@ -379,7 +374,7 @@ export default function App() {
           <button onClick={() => setShowMinimap(!showMinimap)} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors border ${showMinimap ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-700'}`} title="Toggle minimap">
             <MapIcon className="w-3.5 h-3.5" />
           </button>
-          <button onClick={() => setShowAI(!showAI)} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors border ${showAI ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-700'}`} title="Toggle AI Assistant">
+          <button onClick={() => setShowAI(!showAI)} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors border ${showAI ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-700'}`} title="Toggle Architecture Generator">
             <Sparkles className="w-3.5 h-3.5" />
           </button>
           {nodes.length > 0 && (
@@ -446,7 +441,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* AI Assistant panel (inside design view, between canvas and properties) */}
+              {/* Architecture generation panel */}
               {showAI && (
                 <div className="w-72 flex-shrink-0 border-l border-slate-800">
                   <AIAssistant

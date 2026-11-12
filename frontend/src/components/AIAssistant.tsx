@@ -11,7 +11,7 @@ export interface AIStatus {
 }
 
 interface AIAssistantProps {
-  onGenerate: (prompt: string) => void;
+  onGenerate: (prompt: string) => Promise<boolean>;
   pendingGraph: { nodes: ResourceNode[]; connections: Connection[] } | null;
   onAccept: () => void;
   onReject: () => void;
@@ -47,10 +47,9 @@ export function AIAssistant({
 }: AIAssistantProps) {
   const [prompt, setPrompt] = useState('');
 
-  const submit = () => {
+  const submit = async () => {
     if (!prompt.trim() || isGenerating) return;
-    onGenerate(prompt.trim());
-    setPrompt('');
+    if (await onGenerate(prompt.trim())) setPrompt('');
   };
 
   const recommendations = issues.filter((i) => i.severity === 'warning' || i.severity === 'error').slice(0, 5);
@@ -60,7 +59,7 @@ export function AIAssistant({
       {/* Header */}
       <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-2">
         <Wand2 className="w-4 h-4 text-sky-400" />
-        <h2 className="text-sm font-semibold text-slate-200 flex-1">AI Assistant</h2>
+        <h2 className="text-sm font-semibold text-slate-200 flex-1">Architecture Generator</h2>
         {onRefreshAIStatus && (
           <button
             onClick={onRefreshAIStatus}
@@ -73,7 +72,7 @@ export function AIAssistant({
         <button
           onClick={onClose}
           className="w-5 h-5 rounded-md text-slate-500 hover:text-slate-300 flex items-center justify-center transition-colors"
-          title="Close AI Assistant"
+          title="Close Architecture Generator"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -110,7 +109,7 @@ export function AIAssistant({
             <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
             <div className="space-y-1">
               <p className="text-xs font-medium text-sky-200">
-                {aiStatus?.available ? 'Asking Ollama to architect infrastructure...' : 'Generating architecture via heuristic parser...'}
+                {aiStatus?.available ? 'Generating your architecture...' : 'Generating architecture from your description...'}
               </p>
               <p className="text-[11px] text-slate-400">Synthesizing nodes, connections, and placement rules</p>
             </div>
@@ -122,7 +121,7 @@ export function AIAssistant({
           <div>
             <div className="flex items-center gap-1.5 mb-2">
               <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
-              <h3 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">AI Recommendations</h3>
+              <h3 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Architecture Recommendations</h3>
             </div>
             <div className="space-y-1.5">
               {recommendations.map((r, i) => (
@@ -203,7 +202,7 @@ export function AIAssistant({
         {!isGenerating && !pendingGraph && (
           <>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Describe your architecture in plain English. The local AI will convert it into a visual topology that you can inspect, accept, or reject.
+              Describe your architecture in plain English. It will be turned into a visual topology that you can inspect, accept, or reject.
             </p>
             <div className="space-y-1.5">
               <p className="text-[10px] font-semibold text-slate-600 uppercase tracking-wider">Try these</p>

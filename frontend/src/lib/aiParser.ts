@@ -32,20 +32,6 @@ const KIND_KEYWORDS: { kind: ResourceKind; words: string[] }[] = [
   { kind: 'nat_gateway', words: ['nat gateway', 'nat', 'nat-gateway'] },
 ];
 
-const CONNECT_WORDS = [
-  'connect to',
-  'connects to',
-  'to',
-  'with',
-  'and',
-  'behind',
-  'in front of',
-  'through',
-  'into',
-  'linked to',
-  'attached to',
-];
-
 function detectKinds(text: string): ParsedResource[] {
   const lower = text.toLowerCase();
   const found: ParsedResource[] = [];
@@ -60,12 +46,46 @@ function detectKinds(text: string): ParsedResource[] {
       }
     }
   }
+
+  const addKind = (kind: ResourceKind) => {
+    if (!used.has(kind)) {
+      used.add(kind);
+      found.push({ kind, name: RESOURCE_CATALOG[kind].label });
+    }
+  };
+
+  const isStaticSite = /\b(static (website|site)|landing page|portfolio site)\b/.test(lower);
+  const isServerless = /\b(serverless|lambda function|faas)\b/.test(lower);
+  const isWebWorkload = /\b(web app|web application|website|online store|e-commerce|backend|application|api)\b/.test(lower);
+
+  if (isStaticSite) {
+    addKind('s3');
+    addKind('cloudfront');
+  } else if (isWebWorkload && !isServerless && !used.has('ec2') && !used.has('asg')) {
+    addKind('ec2');
+  }
+
+  if (isServerless) addKind('lambda');
+  if (/\b(file uploads?|object storage|store files|media storage)\b/.test(lower)) addKind('s3');
+
+  if (found.some(({ kind }) => ['ec2', 'asg', 'rds', 'alb'].includes(kind))) {
+    addKind('vpc');
+    addKind('subnet');
+  }
+
+  found.sort((a, b) => {
+    const order: ResourceKind[] = ['vpc', 'subnet'];
+    return (order.indexOf(a.kind) === -1 ? order.length : order.indexOf(a.kind))
+      - (order.indexOf(b.kind) === -1 ? order.length : order.indexOf(b.kind));
+  });
+
   return found;
 }
 
 function inferConnections(resources: ParsedResource[]): [number, number][] {
   const conns: [number, number][] = [];
   const kinds = resources.map((r) => r.kind);
+  const albIdx = kinds.indexOf('alb');
 
   // subnet -> vpc
   const vpcIdx = kinds.indexOf('vpc');
@@ -80,9 +100,9 @@ function inferConnections(resources: ParsedResource[]): [number, number][] {
       conns.push([i, subnetIdx]);
     }
   });
+  if (albIdx >= 0 && subnetIdx >= 0) conns.push([albIdx, subnetIdx]);
 
   // alb -> ec2/asg/lambda
-  const albIdx = kinds.indexOf('alb');
   if (albIdx >= 0) {
     kinds.forEach((k, i) => {
       if (k === 'ec2' || k === 'asg' || k === 'lambda') conns.push([albIdx, i]);
