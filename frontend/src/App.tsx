@@ -8,7 +8,7 @@ import { ResourcePalette } from '@/components/ResourcePalette';
 import { PropertiesPanel } from '@/components/PropertiesPanel';
 import { AnalysisPanel } from '@/components/AnalysisPanel';
 import { CodePanel } from '@/components/CodePanel';
-import { AIAssistant } from '@/components/AIAssistant';
+import { AIAssistant, type AIStatus } from '@/components/AIAssistant';
 import { DeployModal } from '@/components/DeployModal';
 import { StatusBar, type StatusMessage } from '@/components/StatusBar';
 import { ResizablePanel } from '@/components/ResizablePanel';
@@ -19,6 +19,7 @@ import { CostWidget } from '@/components/CostWidget';
 import { calculateCost, validateArchitecture, runSecurityScan } from '@/lib/analysis';
 import { generateTerraform } from '@/lib/terraform';
 import { parseToGraph } from '@/lib/aiParser';
+import { ArchitectureService } from '@/lib/architectureService';
 import {
   Cloud, Code2, BarChart3, Rocket, Sparkles, Trash2,
   Map as MapIcon, Plus, Save, Check,
@@ -46,6 +47,10 @@ export default function App() {
   const [showAI, setShowAI] = useState(true);
   const [costExpanded, setCostExpanded] = useState(false);
   const [pendingGraph, setPendingGraph] = useState<{ nodes: ResourceNode[]; connections: Connection[] } | null>(null);
+  const [isAIGenerating, setIsAIGenerating] = useState(false);
+  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
+  const [aiWarnings, setAiWarnings] = useState<string[]>([]);
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
   const [statusMsg, setStatusMsg] = useState<StatusMessage | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [savedRecently, setSavedRecently] = useState(false);
@@ -140,16 +145,68 @@ export default function App() {
     flashStatus('Canvas cleared', 'info');
   }, [ws, flashStatus]);
 
-  // AI generate → pending graph for accept/reject
-  const handleAIGenerate = useCallback((prompt: string) => {
-    const graph = parseToGraph(prompt, { x: 80, y: 80 });
-    if (graph.nodes.length === 0) {
-      flashStatus('Could not parse architecture from prompt', 'error');
-      return;
+  const refreshAIStatus = useCallback(async () => {
+    try {
+      const status = await ArchitectureService.getAIStatus();
+      setAiStatus(status);
+    } catch {
+      setAiStatus({ available: false, message: 'Backend service unreachable' });
     }
-    setPendingGraph(graph);
-    flashStatus(`AI generated ${graph.nodes.length} resources — review below`, 'info');
-  }, [flashStatus]);
+  }, []);
+
+  useEffect(() => {
+    refreshAIStatus();
+  }, [refreshAIStatus]);
+
+  // AI generate → queries Ollama (backend) with seamless fallback to heuristic parser
+  const handleAIGenerate = useCallback(async (prompt: string) => {
+    setIsAIGenerating(true);
+    setAiExplanation(null);
+    setAiWarnings([]);
+    flashStatus('Querying Ollama AI...', 'info');
+
+    try {
+      const region = ws.active?.region || 'ap-south-1';
+      // 1. Attempt real generative AI via Ollama backend
+      const aiResult = await ArchitectureService.generateArchitectureWithAI(prompt, region);
+
+      if (aiResult.success && aiResult.nodes.length > 0) {
+        setPendingGraph({ nodes: aiResult.nodes, connections: aiResult.connections });
+        setAiExplanation(aiResult.explanation || null);
+        setAiWarnings(aiResult.warnings || []);
+        flashStatus(
+          `Ollama generated ${aiResult.nodes.length} resources (${aiResult.model_used || 'AI'}) — review below`,
+          'success'
+        );
+        return;
+      }
+
+      // 2. Fall back to local regex/heuristic parser
+      const graph = parseToGraph(prompt, { x: 80, y: 80 });
+      if (graph.nodes.length === 0) {
+        flashStatus(aiResult.error || 'Could not parse architecture from prompt', 'error');
+        return;
+      }
+      setPendingGraph(graph);
+      setAiExplanation(
+        aiResult.error
+          ? `Generated via fallback parser (Ollama offline: ${aiResult.error}). Start Ollama for neural architecture reasoning.`
+          : 'Generated via fallback parser.'
+      );
+      flashStatus(`AI generated ${graph.nodes.length} resources (fallback parser) — review below`, 'info');
+    } catch {
+      const graph = parseToGraph(prompt, { x: 80, y: 80 });
+      if (graph.nodes.length > 0) {
+        setPendingGraph(graph);
+        setAiExplanation('Generated via fallback parser.');
+        flashStatus(`AI generated ${graph.nodes.length} resources (fallback parser) — review below`, 'info');
+      } else {
+        flashStatus('Could not parse architecture from prompt', 'error');
+      }
+    } finally {
+      setIsAIGenerating(false);
+    }
+  }, [ws.active?.region, flashStatus]);
 
   const handleAIAccept = useCallback(() => {
     if (!pendingGraph) return;
@@ -399,6 +456,11 @@ export default function App() {
                     onReject={handleAIReject}
                     issues={issues}
                     onClose={() => setShowAI(false)}
+                    isGenerating={isAIGenerating}
+                    aiExplanation={aiExplanation}
+                    aiWarnings={aiWarnings}
+                    aiStatus={aiStatus}
+                    onRefreshAIStatus={refreshAIStatus}
                   />
                 </div>
               )}

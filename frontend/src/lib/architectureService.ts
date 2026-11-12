@@ -1,5 +1,5 @@
 
-import type { ResourceNode, Connection } from '@/types';
+import type { ResourceNode, Connection, ResourceKind } from '@/types';
 
 export interface AWSCredentials {
   accessKeyId: string;
@@ -160,6 +160,89 @@ export function toBackendArchitecture(
     resources,
     connections: backendConnections,
   };
+}
+
+const PROVIDER_TYPE_TO_KIND: Record<string, ResourceKind> = {
+  aws_vpc: 'vpc',
+  aws_subnet: 'subnet',
+  aws_internet_gateway: 'igw',
+  aws_nat_gateway: 'nat_gateway',
+  aws_lb: 'alb',
+  aws_apigatewayv2_api: 'apigateway',
+  aws_cloudfront_distribution: 'cloudfront',
+  aws_route53_zone: 'route53',
+  aws_instance: 'ec2',
+  aws_autoscaling_group: 'asg',
+  aws_lambda_function: 'lambda',
+  aws_ecs_service: 'ecs',
+  aws_eks_cluster: 'eks',
+  aws_ecr_repository: 'ecr',
+  aws_sqs_queue: 'sqs',
+  aws_sns_topic: 'sns',
+  aws_kinesis_stream: 'kinesis',
+  aws_rds_instance: 'rds',
+  aws_dynamodb_table: 'dynamodb',
+  aws_elasticache_cluster: 'elasticache',
+  aws_opensearch_domain: 'elasticsearchservice',
+  aws_s3_bucket: 's3',
+  aws_iam_role: 'iam',
+  aws_security_group: 'security_group',
+  aws_cognito_user_pool: 'cognito',
+  aws_secretsmanager_secret: 'secrets_manager',
+  aws_wafv2_web_acl: 'waf',
+  aws_cloudwatch_metric_alarm: 'cloudwatch',
+};
+
+export function fromBackendArchitecture(backendArch: any): {
+  nodes: ResourceNode[];
+  connections: Connection[];
+} {
+  if (!backendArch) return { nodes: [], connections: [] };
+
+  const rawResources = Array.isArray(backendArch.resources) ? backendArch.resources : [];
+  const rawConnections = Array.isArray(backendArch.connections) ? backendArch.connections : [];
+
+  const nodes: ResourceNode[] = rawResources.map((res: any, idx: number) => {
+    const providerType = (res.provider_type || '').toLowerCase();
+    const typeStr = (res.type || '').toLowerCase();
+    const idStr = (res.id || '').toLowerCase();
+
+    let kind: ResourceKind = 'ec2';
+    if (providerType && PROVIDER_TYPE_TO_KIND[providerType]) {
+      kind = PROVIDER_TYPE_TO_KIND[providerType];
+    } else {
+      for (const [pt, k] of Object.entries(PROVIDER_TYPE_TO_KIND)) {
+        if (idStr.includes(k) || typeStr.includes(k) || providerType.includes(k)) {
+          kind = k;
+          break;
+        }
+      }
+    }
+
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const pos = {
+      x: typeof res.position?.x === 'number' && res.position.x > 0 ? res.position.x : col * 260 + 80,
+      y: typeof res.position?.y === 'number' && res.position.y > 0 ? res.position.y : row * 180 + 80,
+    };
+
+    return {
+      id: res.id || `node-${idx + 1}`,
+      kind,
+      name: res.name || (res.id ? String(res.id) : `Resource ${idx + 1}`),
+      position: pos,
+      config: (res.properties && typeof res.properties === 'object') ? res.properties : {},
+    };
+  });
+
+  const connections: Connection[] = rawConnections.map((c: any, idx: number) => ({
+    id: c.id || `conn-${idx + 1}`,
+    from: c.from || c.source,
+    to: c.to || c.target,
+    label: c.relationship || c.label,
+  }));
+
+  return { nodes, connections };
 }
 
 export const ArchitectureService = {
@@ -324,6 +407,114 @@ export const ArchitectureService = {
         return Object.keys(files).length > 0 ? files : null;
       }
       return null;
+    } catch {
+      return null;
+    }
+  },
+
+  async getAIStatus(): Promise<{
+    available: boolean;
+    model?: string;
+    models_found?: string[];
+    message?: string;
+  }> {
+    try {
+      const response = await fetch('/api/ai/status');
+      if (!response.ok) {
+        return { available: false, message: 'Ollama service offline' };
+      }
+      return response.json();
+    } catch {
+      return { available: false, message: 'Backend unreachable' };
+    }
+  },
+
+  async generateArchitectureWithAI(prompt: string, region: string = 'ap-south-1'): Promise<{
+    success: boolean;
+    nodes: ResourceNode[];
+    connections: Connection[];
+    explanation?: string;
+    warnings?: string[];
+    model_used?: string;
+    error?: string;
+  }> {
+    try {
+      const response = await fetch('/api/ai/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, provider: 'aws', region }),
+      });
+
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        const msg = err.detail?.message || err.detail || 'Ollama generation failed';
+        return {
+          success: false,
+          nodes: [],
+          connections: [],
+          error: typeof msg === 'string' ? msg : JSON.stringify(msg),
+        };
+      }
+
+      const data = await response.json();
+      const arch = data.architecture || data;
+      const converted = fromBackendArchitecture(arch);
+      return {
+        success: true,
+        nodes: converted.nodes,
+        connections: converted.connections,
+        explanation: data.explanation,
+        warnings: data.warnings,
+        model_used: data.model_used,
+      };
+    } catch (e: any) {
+      return {
+        success: false,
+        nodes: [],
+        connections: [],
+        error: e.message || 'Network error connecting to AI backend',
+      };
+    }
+  },
+
+  async getAIRecommendations(architectureId: number): Promise<{
+    model_used?: string;
+    summary?: string;
+    recommendations?: Array<{
+      category: string;
+      title: string;
+      description: string;
+      effort?: string;
+      impact?: string;
+    }>;
+  } | null> {
+    try {
+      const response = await fetch(`/api/architectures/${architectureId}/ai/recommendations`, {
+        method: 'POST',
+      });
+      if (!response.ok) return null;
+      return response.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async getAIAnalysis(architectureId: number): Promise<{
+    model_used?: string;
+    overall_score?: number;
+    areas?: Array<{
+      area: string;
+      score: number;
+      findings: string[];
+      recommendations: string[];
+    }>;
+  } | null> {
+    try {
+      const response = await fetch(`/api/architectures/${architectureId}/ai/analyze`, {
+        method: 'POST',
+      });
+      if (!response.ok) return null;
+      return response.json();
     } catch {
       return null;
     }

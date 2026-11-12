@@ -26,15 +26,15 @@ services:
       retries: 5
 
   backend:
-    image: python:3.12-slim
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     working_dir: /app
     volumes:
       - ./backend:/app
       - terraform_state:/tmp/terraform
     command: >
-      sh -c "which terraform > /dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq wget unzip && wget -q https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip -O /tmp/tf.zip && unzip -q -o /tmp/tf.zip -d /usr/local/bin/ && rm -f /tmp/tf.zip) &&
-             pip install -r requirements.txt &&
-             alembic upgrade head &&
+      sh -c "alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
       - "8000:8000"
@@ -51,15 +51,14 @@ services:
         condition: service_healthy
 
   celery-worker:
-    image: python:3.12-slim
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     working_dir: /app
     volumes:
       - ./backend:/app
       - terraform_state:/tmp/terraform
-    command: >
-      sh -c "which terraform > /dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq wget unzip && wget -q https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip -O /tmp/tf.zip && unzip -q -o /tmp/tf.zip -d /usr/local/bin/ && rm -f /tmp/tf.zip) &&
-             pip install -r requirements.txt &&
-             celery -A app.tasks worker --loglevel=info --concurrency=2"
+    command: celery -A app.tasks worker --loglevel=info --concurrency=2
     env_file:
       - .env
     environment:
@@ -78,7 +77,8 @@ services:
     working_dir: /app
     volumes:
       - ./frontend:/app
-    command: sh -c "npm install @rollup/rollup-linux-x64-musl && npm run dev -- --host 0.0.0.0"
+      - /app/node_modules
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     ports:
       - "5173:5173"
     environment:

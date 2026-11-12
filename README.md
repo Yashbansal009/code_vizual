@@ -181,6 +181,56 @@ REDIS_URL=redis://redis:6379/0
 
 ---
 
+### Ollama Local AI Setup (Optional)
+
+CloudVisual features zero-data-leakage local AI architecture synthesis powered by Ollama.
+
+1. **Install Ollama**: Download from [ollama.com](https://ollama.com).
+2. **Pull a model** (supports Llama 3, Mistral, Qwen 2.5, DeepSeek, etc.):
+   ```bash
+   ollama pull llama3:8b
+   # or
+   ollama pull mistral
+   # or
+   ollama pull qwen2.5:7b
+   ```
+3. **Start Ollama**:
+   ```bash
+   ollama serve
+   ```
+4. CloudVisual will automatically detect your running Ollama instance at `http://localhost:11434` (or `http://host.docker.internal:11434` in Docker).
+   - If Ollama is offline, the frontend will automatically use the built-in local heuristic parser as a fallback, so you are never blocked.
+
+---
+
+## Running Natively (Without Docker)
+
+If you prefer running without Docker:
+
+### 1. Frontend
+```bash
+cd frontend
+cp .env.example .env     # Optional
+npm install
+npm run dev
+```
+Open **http://localhost:5173**
+
+### 2. Backend
+```bash
+cd backend
+python -m venv venv
+# On Windows:
+.\venv\Scripts\activate
+# On Linux/macOS:
+source venv/bin/activate
+
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+---
+
 ## Phase 3 API Endpoints
 
 ### Deployment Management

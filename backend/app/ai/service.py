@@ -74,7 +74,7 @@ class AIService:
                     available=False,
                     models_found=[],
                     message=f"Ollama is running at {provider.base_url} but no models are installed. "
-                            f"Run: ollama pull qwen3:4b",
+                            f"Run: ollama pull llama3:8b (or mistral / qwen2.5)",
                 )
             model = provider.get_selected_model()
             return AIStatusResponse(

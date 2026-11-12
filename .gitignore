@@ -48,3 +48,8 @@ Thumbs.db
 # Documentation & Reports
 PROJECT_LOG_BOOK_SHORT.md
 *.pdf
+*.docx
+*.doc
+Live_Project_Report*
+*Report*
+
