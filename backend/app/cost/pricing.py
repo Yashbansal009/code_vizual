@@ -1,7 +1,7 @@
 """Static AWS pricing data — approximate monthly costs in USD.
 
-Source: AWS public pricing pages (ap-south-1 / us-east-1 / eu-west-1).
-These are ESTIMATES only. Actual prices vary. Last updated: 2025.
+Source: AWS public price list files (ap-south-1 / us-east-1 / eu-west-1).
+These are ESTIMATES only. Actual prices vary. Last verified: 2026-11-12.
 
 Structure: pricing[provider][region][resource_type][instance_type] = monthly_usd
 """
@@ -36,30 +36,43 @@ EC2_PRICING = {
         "m5.xlarge": 175.20,
     },
 }
-EC2_DEFAULT = 35.04  # t3.medium fallback
+EC2_DEFAULT = 30.37  # us-east-1 t3.medium fallback
 
-# RDS monthly cost (730 hrs/month, Single-AZ, On-Demand)
+# RDS PostgreSQL monthly cost (730 hrs/month, Single-AZ, On-Demand)
 RDS_PRICING = {
     "ap-south-1": {
-        "db.t3.micro":   14.60,
-        "db.t3.small":   29.20,
-        "db.t3.medium":  58.40,
-        "db.m5.large":  149.64,
+        "db.t3.micro":   18.98,
+        "db.t3.small":   38.69,
+        "db.t3.medium":  77.38,
+        "db.t3.large":  154.76,
+        "db.m5.large":  184.69,
+        "db.r6g.large": 186.88,
     },
     "us-east-1": {
-        "db.t3.micro":   12.41,
-        "db.t3.small":   24.82,
-        "db.t3.medium":  49.64,
-        "db.m5.large":  124.10,
+        "db.t3.micro":   13.14,
+        "db.t3.small":   26.28,
+        "db.t3.medium":  52.56,
+        "db.t3.large":  105.85,
+        "db.m5.large":  129.94,
+        "db.r6g.large": 164.25,
     },
     "eu-west-1": {
-        "db.t3.micro":   15.33,
-        "db.t3.small":   30.66,
-        "db.t3.medium":  61.32,
-        "db.m5.large":  155.52,
+        "db.t3.micro":   14.60,
+        "db.t3.small":   28.47,
+        "db.t3.medium":  56.94,
+        "db.t3.large":  113.88,
+        "db.m5.large":  143.81,
+        "db.r6g.large": 183.96,
     },
 }
-RDS_DEFAULT = 58.40
+RDS_DEFAULT = 52.56
+
+# RDS general purpose storage per GB-month for the listed regions.
+RDS_STORAGE_PER_GB = {
+    "ap-south-1": 0.131,
+    "us-east-1": 0.115,
+    "eu-west-1": 0.127,
+}
 
 # S3 — per GB-month (first 50 TB)
 S3_PER_GB = {
@@ -107,6 +120,11 @@ def get_ec2_cost(region: str, instance_type: str) -> float:
 
 def get_rds_cost(region: str, instance_class: str) -> float:
     return RDS_PRICING.get(region, {}).get(instance_class, RDS_DEFAULT)
+
+
+def get_rds_storage_cost(region: str, storage_gb: float, multi_az: bool = False) -> float:
+    rate = RDS_STORAGE_PER_GB.get(region, RDS_STORAGE_PER_GB["us-east-1"])
+    return rate * storage_gb * (2 if multi_az else 1)
 
 
 def get_s3_cost(region: str, storage_gb: float = S3_DEFAULT_GB) -> float:
@@ -160,4 +178,3 @@ def get_os_display_name(ami: str = "") -> str:
     if "macos" in cleaned or "mac" in cleaned:
         return "macOS"
     return "Linux"
-

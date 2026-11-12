@@ -37,6 +37,36 @@ class TestCostEngine:
         assert result.resources[0].category == "compute"
         assert result.resources[0].monthly_cost_usd > 0
 
+    def test_basic_app_estimate_uses_current_us_east_rates(self):
+        arch = _make_arch(resources=[
+            {
+                "id": "ec2-1",
+                "type": "compute",
+                "provider_type": "aws_instance",
+                "name": "Web Server",
+                "properties": {"instance_type": "t3.micro"},
+                "position": {"x": 0, "y": 0},
+            },
+            {
+                "id": "rds-1",
+                "type": "database",
+                "provider_type": "aws_rds_instance",
+                "name": "Database",
+                "properties": {
+                    "instance_class": "db.t3.micro",
+                    "allocated_storage": 20,
+                    "multi_az": False,
+                },
+                "position": {"x": 0, "y": 0},
+            },
+        ], region="us-east-1")
+
+        result = cost_engine.estimate(arch)
+
+        assert result.resources[0].monthly_cost_usd == 7.59
+        assert result.resources[1].monthly_cost_usd == 15.44
+        assert result.monthly_estimate == 23.03
+
     def test_s3_bucket_has_cost(self):
         arch = _make_arch(resources=[{
             "id": "s3-1",

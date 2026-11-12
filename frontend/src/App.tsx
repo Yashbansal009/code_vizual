@@ -270,9 +270,9 @@ export default function App() {
   }, [ws, handleSave, flashStatus]);
 
   // Computed values (debounced for validation, live for cost/code)
-  const { lines: costLines, total: totalCost } = useMemo(
-    () => calculateCost(nodes, connections),
-    [nodes, connections]
+  const { lines: costLines, total: totalCost, pricingRegion } = useMemo(
+    () => calculateCost(nodes, connections, ws.active?.region || 'us-east-1'),
+    [nodes, connections, ws.active?.region]
   );
   const issues = useMemo(() => validateArchitecture(debouncedNodes, debouncedConns), [debouncedNodes, debouncedConns]);
   const findings = useMemo(() => runSecurityScan(debouncedNodes), [debouncedNodes]);
@@ -431,6 +431,7 @@ export default function App() {
                 <CostWidget
                   costLines={costLines}
                   total={totalCost}
+                  pricingRegion={pricingRegion}
                   expanded={costExpanded}
                   onToggle={() => setCostExpanded(!costExpanded)}
                 />
@@ -512,6 +513,7 @@ export default function App() {
               <CostWidget
                 costLines={costLines}
                 total={totalCost}
+                pricingRegion={pricingRegion}
                 expanded={costExpanded}
                 onToggle={() => setCostExpanded(!costExpanded)}
               />

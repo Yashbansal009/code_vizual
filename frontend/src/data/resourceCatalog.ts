@@ -99,7 +99,7 @@ export const RESOURCE_CATALOG: Record<ResourceKind, ResourceMeta> = {
     description: 'Virtual server',
     icon: 'Server',
     accent: 'amber',
-    baseMonthlyCost: 31,
+    baseMonthlyCost: 7.59,
     configFields: [
       {
         key: 'instance_type',
@@ -314,7 +314,7 @@ export const RESOURCE_CATALOG: Record<ResourceKind, ResourceMeta> = {
     description: 'Managed relational database',
     icon: 'Database',
     accent: 'emerald',
-    baseMonthlyCost: 14,
+    baseMonthlyCost: 13.14,
     configFields: [
       {
         key: 'engine',
@@ -1359,22 +1359,69 @@ export const CATALOG_ORDER: ResourceKind[] = [
 ];
 
 export const EC2_COSTS: Record<string, number> = {
-  't3.micro': 8.5,
-  't3.small': 17,
-  't3.medium': 34,
-  't3.large': 68,
-  'm5.large': 31,
-  'm5.xlarge': 62,
-  'c5.large': 30,
-  'r5.large': 45,
+  't3.micro': 7.59,
+  't3.small': 15.18,
+  't3.medium': 30.37,
+  't3.large': 60.74,
+  'm5.large': 70.08,
+  'm5.xlarge': 140.16,
+  'c5.large': 62.05,
+  'r5.large': 91.98,
 };
 
 export const RDS_COSTS: Record<string, number> = {
-  'db.t3.micro': 14,
-  'db.t3.small': 28,
-  'db.t3.medium': 56,
-  'db.t3.large': 112,
-  'db.r6g.large': 180,
+  'db.t3.micro': 13.14,
+  'db.t3.small': 26.28,
+  'db.t3.medium': 52.56,
+  'db.t3.large': 105.85,
+  'db.m5.large': 129.94,
+  'db.r6g.large': 164.25,
+};
+
+export const EC2_COSTS_BY_REGION: Record<string, Record<string, number>> = {
+  'us-east-1': EC2_COSTS,
+  'ap-south-1': {
+    't3.micro': 8.76,
+    't3.small': 17.52,
+    't3.medium': 35.04,
+    't3.large': 70.08,
+    'm5.large': 87.6,
+    'm5.xlarge': 175.2,
+  },
+  'eu-west-1': {
+    't3.micro': 9.2,
+    't3.small': 18.4,
+    't3.medium': 36.8,
+    't3.large': 73.6,
+    'm5.large': 87.6,
+    'm5.xlarge': 175.2,
+  },
+};
+
+export const RDS_COSTS_BY_REGION: Record<string, Record<string, number>> = {
+  'us-east-1': RDS_COSTS,
+  'ap-south-1': {
+    'db.t3.micro': 18.98,
+    'db.t3.small': 38.69,
+    'db.t3.medium': 77.38,
+    'db.t3.large': 154.76,
+    'db.m5.large': 184.69,
+    'db.r6g.large': 186.88,
+  },
+  'eu-west-1': {
+    'db.t3.micro': 14.6,
+    'db.t3.small': 28.47,
+    'db.t3.medium': 56.94,
+    'db.t3.large': 113.88,
+    'db.m5.large': 143.81,
+    'db.r6g.large': 183.96,
+  },
+};
+
+export const RDS_STORAGE_COSTS_BY_REGION: Record<string, number> = {
+  'us-east-1': 0.115,
+  'ap-south-1': 0.131,
+  'eu-west-1': 0.127,
 };
 
 export const ASG_EC2_COSTS: Record<string, number> = EC2_COSTS;

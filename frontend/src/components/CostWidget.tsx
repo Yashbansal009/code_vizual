@@ -4,17 +4,21 @@ import type { CostLine } from '@/types';
 interface CostWidgetProps {
   costLines: CostLine[];
   total: number;
+  pricingRegion: string;
   expanded: boolean;
   onToggle: () => void;
 }
 
-export function CostWidget({ costLines, total, expanded, onToggle }: CostWidgetProps) {
+export function CostWidget({ costLines, total, pricingRegion, expanded, onToggle }: CostWidgetProps) {
   if (costLines.length === 0) return null;
 
   const top3 = costLines.slice(0, 5);
 
   return (
-    <div className="absolute top-4 left-4 z-20 w-56 rounded-xl bg-slate-900/95 backdrop-blur-sm border border-slate-800 shadow-xl overflow-hidden">
+    <div
+      className="absolute top-4 left-4 z-20 w-56 rounded-xl bg-slate-900/95 backdrop-blur-sm border border-slate-800 shadow-xl overflow-hidden"
+      title={`Estimated AWS On-Demand cost for ${pricingRegion}; prices checked 2026-11-12. Assumes 730 hours/month and excludes taxes, data transfer, and discounts.`}
+    >
       <button
         onClick={onToggle}
         className="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-slate-800/50 transition-colors"

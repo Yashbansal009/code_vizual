@@ -56,12 +56,19 @@ def estimate(architecture: ArchitectureSchema) -> CostEstimate:
 
         elif rtype in ("aws_rds_instance", "aws_db_instance"):
             instance_class = props.get("instance_class", "db.t3.medium")
+            storage_gb = float(props.get("allocated_storage", 20))
+            multi_az = bool(props.get("multi_az", False))
             cost = p.get_rds_cost(region, instance_class)
+            storage_cost = p.get_rds_storage_cost(region, storage_gb, multi_az)
             category = "database"
-            desc = f"RDS {instance_class} — Single-AZ, On-Demand, 730 hrs/month"
-            if props.get("multi_az", False):
+            desc = (
+                f"RDS {instance_class} — On-Demand, 730 hrs/month, "
+                f"{storage_gb:.0f} GB general purpose storage"
+            )
+            if multi_az:
                 cost *= 1.9  # Multi-AZ roughly doubles cost
                 desc += " (Multi-AZ ~2x)"
+            cost += storage_cost
 
         elif rtype == "aws_s3_bucket":
             storage_gb = float(props.get("storage_gb", p.S3_DEFAULT_GB))

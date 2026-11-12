@@ -2,6 +2,7 @@
 import pytest
 from app.schemas.architecture import ArchitectureSchema
 from app.terraform import generator as tf_gen
+from app.terraform.execution import _enable_s3_bucket_force_destroy
 
 
 def _make_arch(resources=None, connections=None, region="ap-south-1", application=None):
@@ -79,8 +80,21 @@ class TestTerraformGenerator:
         }])
         result = tf_gen.generate(arch)
         assert 'resource "aws_s3_bucket"' in result.files.main_tf
+        assert "force_destroy = true" in result.files.main_tf
         # Best practice: block public access always generated
         assert "block_public_acls" in result.files.main_tf
+
+    def test_s3_destroy_enables_force_destroy_for_existing_config(self):
+        main_tf = '''resource "aws_s3_bucket" "old_bucket" {
+  bucket = "old-bucket"
+}
+'''
+
+        updated = _enable_s3_bucket_force_destroy(main_tf)
+
+        assert 'resource "aws_s3_bucket" "old_bucket" {' in updated
+        assert "  force_destroy = true" in updated
+        assert _enable_s3_bucket_force_destroy(updated) == updated
 
     def test_provider_region_in_variables(self):
         arch = _make_arch(region="us-east-1")
@@ -273,5 +287,3 @@ class TestTerraformGenerator:
         assert 'aws_lambda_function_url' in result.files.main_tf
         assert 'output "application_url"' in result.files.outputs_tf
         assert 'function_url' in result.files.outputs_tf
-
-

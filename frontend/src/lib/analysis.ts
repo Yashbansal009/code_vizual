@@ -5,32 +5,45 @@ import type {
   ValidationIssue,
   SecurityFinding,
 } from '@/types';
-import { EC2_COSTS, RDS_COSTS } from '@/data/resourceCatalog';
+import {
+  EC2_COSTS,
+  EC2_COSTS_BY_REGION,
+  RDS_COSTS,
+  RDS_COSTS_BY_REGION,
+  RDS_STORAGE_COSTS_BY_REGION,
+} from '@/data/resourceCatalog';
 
 export function calculateCost(
   nodes: ResourceNode[],
-  connections: Connection[]
-): { lines: CostLine[]; total: number } {
+  connections: Connection[],
+  region = 'us-east-1'
+): { lines: CostLine[]; total: number; pricingRegion: string } {
+  const pricingRegion = region in EC2_COSTS_BY_REGION ? region : 'us-east-1';
+  const ec2Costs = EC2_COSTS_BY_REGION[pricingRegion] ?? EC2_COSTS;
+  const rdsCosts = RDS_COSTS_BY_REGION[pricingRegion] ?? RDS_COSTS;
+  const rdsStorageCost = RDS_STORAGE_COSTS_BY_REGION[pricingRegion] ?? RDS_STORAGE_COSTS_BY_REGION['us-east-1'];
+
   const lines: CostLine[] = nodes.map((node) => {
     let cost = 0;
     switch (node.kind) {
       case 'ec2': {
         const t = String(node.config.instance_type ?? 't3.micro');
-        cost = EC2_COSTS[t] ?? 31;
+        cost = ec2Costs[t] ?? EC2_COSTS[t] ?? 30.37;
         break;
       }
       case 'rds': {
         const c = String(node.config.instance_class ?? 'db.t3.micro');
-        cost = RDS_COSTS[c] ?? 14;
-        if (node.config.multi_az) cost *= 2;
+        cost = rdsCosts[c] ?? RDS_COSTS[c] ?? 13.14;
+        const multiAzMultiplier = node.config.multi_az ? 2 : 1;
+        cost *= multiAzMultiplier;
         const storage = Number(node.config.allocated_storage ?? 20);
-        cost += storage * 0.115;
+        cost += storage * rdsStorageCost * multiAzMultiplier;
         break;
       }
       case 'asg': {
         const desired = Number(node.config.desired ?? 2);
         const t = String(node.config.instance_type ?? 't3.micro');
-        cost = (EC2_COSTS[t] ?? 31) * desired;
+        cost = (ec2Costs[t] ?? EC2_COSTS[t] ?? 30.37) * desired;
         break;
       }
       case 'alb':
@@ -82,7 +95,7 @@ export function calculateCost(
   });
 
   const total = Math.round(lines.reduce((s, l) => s + l.monthlyCost, 0) * 100) / 100;
-  return { lines, total };
+  return { lines, total, pricingRegion };
 }
 
 export function validateArchitecture(

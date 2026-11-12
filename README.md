@@ -15,6 +15,9 @@ docker compose up
 Then open **http://localhost:5173**
 
 > First run downloads Docker images and installs dependencies — takes ~2-3 minutes.
+> Later starts reuse the frontend dependencies and should start much faster. If
+> `package.json` or `package-lock.json` changes, frontend dependencies are
+> reinstalled automatically.
 > 
 > Application requires: Docker, Docker Compose. No local Python/Node/Terraform installation needed.
 
@@ -77,7 +80,7 @@ Generate Terraform (deterministic)
 
 ### Deterministic (no AI required)
 - **Validate** — Runs 5 architecture rules (validation unchanged from Phase 2)
-- **Cost Estimate** — Static AWS pricing (cost estimation unchanged from Phase 2)
+- **Cost Estimate** — Region-aware AWS On-Demand estimates, checked 2026-11-12; assumes 730 hours/month and excludes taxes, data transfer, and discounts
 - **Terraform Generate** — Produces `main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`, `versions.tf` (generation unchanged from Phase 2)
 - **Terraform Export** — View, copy, or download all generated `.tf` files
 

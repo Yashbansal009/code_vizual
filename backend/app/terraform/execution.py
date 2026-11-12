@@ -1,10 +1,26 @@
 """Terraform execution engine — runs terraform plan and apply operations."""
 import os
+import re
 import subprocess
 import tempfile
 import json
 from typing import Dict, Any, Tuple, Optional
 from pathlib import Path
+
+
+def _enable_s3_bucket_force_destroy(main_tf: str) -> str:
+    """Allow Terraform to delete generated S3 buckets that still contain objects."""
+    bucket_block = re.compile(
+        r'(?ms)(^resource\s+"aws_s3_bucket"\s+"[^"]+"\s*\{\r?\n)(.*?)(^\})'
+    )
+
+    def enable_force_destroy(match: re.Match) -> str:
+        header, body, closing = match.groups()
+        if re.search(r"(?m)^\s*force_destroy\s*=", body):
+            return match.group(0)
+        return f"{header}  force_destroy = true\n{body}{closing}"
+
+    return bucket_block.sub(enable_force_destroy, main_tf)
 
 
 class TerraformExecutor:
@@ -377,6 +393,15 @@ class TerraformExecutor:
             env.update(aws_env)
         
         try:
+            main_tf_path = os.path.join(deploy_dir, "main.tf")
+            if os.path.isfile(main_tf_path):
+                with open(main_tf_path, encoding="utf-8") as main_tf_file:
+                    main_tf = main_tf_file.read()
+                destroyable_main_tf = _enable_s3_bucket_force_destroy(main_tf)
+                if destroyable_main_tf != main_tf:
+                    with open(main_tf_path, "w", encoding="utf-8") as main_tf_file:
+                        main_tf_file.write(destroyable_main_tf)
+
             cmd = ["terraform", "destroy", "-no-color"]
             if auto_approve:
                 cmd.append("-auto-approve")

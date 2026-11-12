@@ -575,6 +575,7 @@ resource "aws_s3_bucket_public_access_block" "{name}_public_access" {{
 
     return f'''resource "aws_s3_bucket" "{name}" {{
   {bucket_attr}
+  force_destroy = true
 
   tags = {{
     Name        = "{resource["name"]}"
