@@ -14,6 +14,26 @@ export interface ExplainedError {
 export function explainDeployError(rawError: string = ''): ExplainedError {
   const err = String(rawError || '').trim();
 
+  // A local Docker image ID is deterministic: retrying with the same canvas
+  // values cannot work because an EC2 host cannot access the developer's daemon.
+  if (
+    /sha256:[0-9a-f]{64}/i.test(err)
+    && /local Docker image ID|cannot pull images stored only|AWS cannot pull/i.test(err)
+  ) {
+    return {
+      title: 'Publish this Docker image before deploying',
+      category: 'configuration',
+      summary: 'The port settings are not causing this failure. This sha256 image ID exists only on your computer, so EC2 cannot download or run it.',
+      actionableSteps: [
+        'Tag and push the image to a registry, for example: docker tag <image-id> <user>/<app>:latest, then docker push <user>/<app>:latest.',
+        'Replace the Docker Registry Image value with the registry name and tag, such as <user>/<app>:latest or an ECR image URI.',
+        'Return to the architecture and choose Update / Re-deploy. Your 8080 ports can stay as entered if the app listens on 8080.',
+      ],
+      suggestedAction: 'edit_properties',
+      rawSnippet: extractKeyErrorLine(err, /sha256:[0-9a-f]{64}/i),
+    };
+  }
+
   // 1. RDS / EC2 Free Tier / Instance Quota Exceeded
   if (/InstanceQuotaExceeded|maximum number of instances available with free plan|QuotaExceeded|VpcLimitExceeded/i.test(err)) {
     return {

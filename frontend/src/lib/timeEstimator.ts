@@ -25,6 +25,7 @@ export function estimateDeploymentTimes(
 
   const hasEks = kinds.has('eks');
   const hasRds = kinds.has('rds');
+  const hasS3 = kinds.has('s3');
   const hasNat = kinds.has('nat_gateway');
   const hasAlb = kinds.has('alb');
   const hasAsg = kinds.has('asg');
@@ -78,6 +79,14 @@ export function estimateDeploymentTimes(
     deployTimeStr = '1–2 min';
     destroyTimeStr = '< 1 min';
     bottleneck = 'EC2 Instance';
+  } else if (hasS3) {
+    // An S3 canvas node generates several AWS resources (bucket, encryption,
+    // public access block, and optional versioning), plus Terraform plan/apply.
+    deploySec = 60;
+    destroySec = 35;
+    deployTimeStr = '~1 min';
+    destroyTimeStr = '< 1 min';
+    bottleneck = 'S3 bucket configuration';
   } else {
     const count = nodes.length || fallbackCount || 1;
     deploySec = Math.max(30, count * 20);

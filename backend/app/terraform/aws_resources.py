@@ -4,6 +4,8 @@ Maps provider_type → HCL block generator function.
 Each function receives the resource dict and returns an HCL string.
 """
 from typing import Any, Dict, Optional
+import json
+import shlex
 
 
 def _resource_name(name: str) -> str:
@@ -111,17 +113,19 @@ def aws_security_group(resource: Dict[str, Any]) -> str:
 
 def _generate_ec2_user_data(props: Dict[str, Any]) -> str:
     """Generate user_data bash script to automatically deploy an application on EC2."""
-    app_type = props.get("app_type", "")
+    app_type = str(props.get("app_type") or props.get("deployment_source") or "").lower()
     docker_image = props.get("docker_image") or props.get("container_image")
-    git_repo = props.get("git_repo")
-    custom_script = props.get("user_data")
+    git_repo = props.get("git_repo_url") or props.get("git_repo")
+    git_branch = str(props.get("git_branch") or "main").strip()
+    custom_script = props.get("startup_script") or props.get("user_data")
     app_port = props.get("app_port", 80)
     container_port = props.get("container_port") or props.get("docker_port") or app_port
     env_vars = props.get("env_vars", "")
 
     # Custom script
     if app_type == "script" and custom_script:
-        return custom_script.strip()
+        script = str(custom_script).strip()
+        return script if script.startswith("#!") else f"#!/bin/bash\n{script}"
 
     # Docker container deployment
     if docker_image or app_type == "docker":
@@ -138,7 +142,8 @@ def _generate_ec2_user_data(props: Dict[str, Any]) -> str:
                 env_flags += f" -e {k}={v}"
 
         return f"""#!/bin/bash
-set -ex
+set -euxo pipefail
+exec > >(tee -a /var/log/app-bootstrap.log) 2>&1
 
 # 1. Install Docker
 if command -v dnf &> /dev/null; then
@@ -154,7 +159,8 @@ systemctl enable docker
 systemctl start docker
 
 # 3. Pull and run application container
-docker run -d --name cloud-app --restart unless-stopped -p {app_port}:{container_port}{env_flags} {docker_image}
+docker pull {shlex.quote(str(docker_image))}
+docker run -d --name cloud-app --restart unless-stopped -p {app_port}:{container_port}{env_flags} {shlex.quote(str(docker_image))}
 """
 
     # Git repository deployment
@@ -162,7 +168,8 @@ docker run -d --name cloud-app --restart unless-stopped -p {app_port}:{container
         if not git_repo:
             return ""
         return f"""#!/bin/bash
-set -ex
+set -euxo pipefail
+exec > >(tee -a /var/log/app-bootstrap.log) 2>&1
 
 # 1. Install Git and Docker
 if command -v dnf &> /dev/null; then
@@ -179,7 +186,7 @@ systemctl start docker
 
 # 3. Clone application repository
 mkdir -p /opt/app && cd /opt/app
-git clone {git_repo} repo
+git clone --depth 1 --branch {shlex.quote(git_branch)} {shlex.quote(str(git_repo))} repo
 cd repo
 
 # 4. Build and start application container
@@ -192,11 +199,15 @@ elif [ -f docker-compose.yml ] || [ -f docker-compose.yaml ]; then
   else
     docker compose up -d
   fi
+else
+  echo "Git deployment requires a Dockerfile or docker-compose.yml." >&2
+  exit 1
 fi
 """
 
     if custom_script:
-        return custom_script.strip()
+        script = str(custom_script).strip()
+        return script if script.startswith("#!") else f"#!/bin/bash\n{script}"
 
     return ""
 
@@ -320,11 +331,14 @@ def aws_instance(resource: Dict[str, Any]) -> str:
 
     user_data_script = _generate_ec2_user_data(props)
     user_data_block = ""
+    user_data_replace_block = ""
     if user_data_script:
         user_data_block = f"""
   user_data = <<-EOF
 {user_data_script.rstrip()}
   EOF"""
+        # Re-run bootstrap when the image or startup script changes on redeploy.
+        user_data_replace_block = "\n  user_data_replace_on_change = true"
 
     # Use custom SG if specified in props, otherwise use the auto-provisioned ec2_sg
     custom_sg = props.get("security_group_id") or props.get("vpc_security_group_ids")
@@ -336,7 +350,7 @@ def aws_instance(resource: Dict[str, Any]) -> str:
     return f'''resource "aws_instance" "{name}" {{
   ami                    = {ami_value}
   instance_type          = "{instance_type}"
-  subnet_id              = aws_subnet.main.id{sg_line}{user_data_block}
+  subnet_id              = aws_subnet.main.id{sg_line}{user_data_block}{user_data_replace_block}
 
   tags = {{
     Name        = "{resource["name"]}"
@@ -380,8 +394,20 @@ def aws_lb(resource: Dict[str, Any], arch_id: Optional[int] = None) -> str:
     else:
         protocol = raw_protocol.upper()
 
-    tg_port = 80 if protocol == "HTTP" else port
-    health_check_path = props.get("health_check_path", "/")
+    target_protocol = str(props.get("target_protocol") or "HTTP").upper()
+    if target_protocol not in {"HTTP", "HTTPS"}:
+        target_protocol = "HTTP"
+    try:
+        default_target_port = 443 if target_protocol == "HTTPS" else 80
+        tg_port = int(props.get("target_port") or default_target_port)
+    except (TypeError, ValueError):
+        tg_port = 80
+    if not 1 <= tg_port <= 65535:
+        tg_port = 80
+    health_check_path = str(props.get("health_check_path") or "/").strip()
+    if not health_check_path.startswith("/") or "\n" in health_check_path or "\r" in health_check_path:
+        health_check_path = "/"
+    health_check_path_hcl = json.dumps(health_check_path)
 
     # Certificate block — only added when we actually have HTTPS + a cert ARN
     cert_block = ""
@@ -407,11 +433,11 @@ def aws_lb(resource: Dict[str, Any], arch_id: Optional[int] = None) -> str:
 resource "aws_lb_target_group" "{name}_tg" {{
   {tg_attr}
   port     = {tg_port}
-  protocol = "{protocol}"
+  protocol = "{target_protocol}"
   vpc_id   = aws_vpc.main.id
 
   health_check {{
-    path                = "{health_check_path}"
+    path                = {health_check_path_hcl}
     port                = "traffic-port"
     healthy_threshold   = 2
     unhealthy_threshold = 5
@@ -640,19 +666,35 @@ def aws_autoscaling_group(resource: Dict[str, Any]) -> str:
     max_size = props.get("max_size", 3)
     desired = props.get("desired_capacity", 2)
     instance_type = props.get("instance_type", "t3.medium")
+    ami = str(props.get("ami", "")).strip()
+    if ami.startswith("ami-"):
+        ami_value = f'"{ami}"'
+    else:
+        ami_key = resolve_ami_key(ami)
+        ami_source = AMI_DEFINITIONS.get(ami_key, {}).get("data_source", "amazon_linux_2023")
+        ami_value = f"data.aws_ami.{ami_source}.id"
 
     user_data_script = _generate_ec2_user_data(props)
     user_data_block = ""
+    instance_refresh_block = ""
     if user_data_script:
         user_data_block = f"""
   user_data     = base64encode(<<-EOF
 {user_data_script.rstrip()}
   EOF)"""
+        instance_refresh_block = """
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 50
+    }
+  }"""
 
     return f'''resource "aws_launch_template" "{name}_lt" {{
   name_prefix   = "{name}-"
   instance_type = "{instance_type}"
-  image_id      = var.ami_id{user_data_block}
+  image_id      = {ami_value}
+  vpc_security_group_ids = [aws_security_group.ec2_sg.id]{user_data_block}
 
   tag_specifications {{
     resource_type = "instance"
@@ -672,8 +714,9 @@ resource "aws_autoscaling_group" "{name}" {{
 
   launch_template {{
     id      = aws_launch_template.{name}_lt.id
-    version = "$Latest"
+    version = aws_launch_template.{name}_lt.latest_version
   }}
+{instance_refresh_block}
 
   tag {{
     key                 = "Environment"

@@ -196,6 +196,14 @@ def _prepare_deployment_dir(executor: TerraformExecutor, db: Any, deployment: An
                 shutil.copytree(prev_tf_dir, new_tf_dir)
             except Exception:
                 pass
+        # Keep the provider selection made by the successful deployment. Without
+        # this lock file, every redeploy asks the Terraform Registry to resolve
+        # the provider version again, adding latency and making deploys depend on
+        # registry DNS being available.
+        prev_lock_file = os.path.join(executor.working_dir, str(active_prev.id), ".terraform.lock.hcl")
+        new_lock_file = os.path.join(deploy_dir, ".terraform.lock.hcl")
+        if os.path.isfile(prev_lock_file) and not os.path.exists(new_lock_file):
+            shutil.copy2(prev_lock_file, new_lock_file)
     else:
         # No prior active deployment — clean any stale state files or broken provider files left over in deploy_dir
         for fname in ("terraform.tfstate", "terraform.tfstate.backup", ".terraform.lock.hcl"):

@@ -70,6 +70,7 @@ export function PropertiesPanel({ node, onUpdate, onRename, onDelete, onClose }:
 
         {meta.configFields.filter((field) => {
           const src = node.config.deployment_source;
+          if (field.key === 'app_port') return src !== 'none';
           if (field.key === 'docker_image') return src === 'docker';
           if (field.key === 'docker_port') return src === 'docker';
           if (field.key === 'startup_script') return src === 'script';

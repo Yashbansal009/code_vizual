@@ -1,7 +1,9 @@
 """Phase 3 Deployment API routes."""
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Header
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta, timezone
 
 from app.database.session import get_db
 from app.services.deployment_service import (
@@ -51,9 +53,44 @@ def create_deployment(
     - generate_only: Generate Terraform only
     - deploy: Generate Terraform + prepare for deployment
     """
-    arch = db.query(Architecture).filter(Architecture.id == architecture_id).first()
+    # Lock this architecture row while creating a live deployment. This makes
+    # concurrent clicks/requests serialize so the second request can see the
+    # first deployment record before it creates another one.
+    arch = db.query(Architecture).filter(Architecture.id == architecture_id).with_for_update().first()
     if not arch:
         raise HTTPException(status_code=404, detail="Architecture not found")
+
+    if payload.mode == DeploymentMode.DEPLOY:
+        active_statuses = [
+            DeploymentStatus.RUNNING,
+            DeploymentStatus.SECURITY_SCAN,
+            DeploymentStatus.PLAN_READY,
+            DeploymentStatus.AWAITING_APPROVAL,
+            DeploymentStatus.APPLYING,
+        ]
+        recent_queue_cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+        active_deployment = (
+            db.query(Deployment)
+            .filter(
+                Deployment.architecture_id == architecture_id,
+                Deployment.mode == DeploymentMode.DEPLOY,
+                or_(
+                    Deployment.status.in_(active_statuses),
+                    and_(
+                        Deployment.status == DeploymentStatus.QUEUED,
+                        Deployment.updated_at >= recent_queue_cutoff,
+                    ),
+                ),
+            )
+            .order_by(Deployment.id.desc())
+            .first()
+        )
+        if active_deployment:
+            status = active_deployment.status.value if hasattr(active_deployment.status, "value") else str(active_deployment.status)
+            raise HTTPException(
+                status_code=409,
+                detail=f"Deployment #{active_deployment.id} is already {status} for this architecture. Wait for it to finish before starting another deploy.",
+            )
     
     result = DeploymentService.create(db, architecture_id, payload)
     if not result["ok"]:

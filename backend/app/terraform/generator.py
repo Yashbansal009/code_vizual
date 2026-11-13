@@ -375,9 +375,61 @@ resource "aws_db_subnet_group" "rds_subnet_group" {{
     # Auto-provision EC2 security group if EC2 or ASG is present
     has_ec2_or_asg = bool(provider_types & {"aws_instance", "aws_autoscaling_group"})
     has_lb = "aws_lb" in provider_types
-    has_custom_sg = "aws_security_group" in provider_types
 
-    if has_ec2_or_asg and not has_custom_sg:
+    # The generated EC2 user data binds the app to app_port. Allow configured
+    # ports beyond the common defaults so ALB targets can reach the app.
+    application_ports = set()
+    for resource in architecture.resources:
+        if resource.provider_type not in {"aws_instance", "aws_autoscaling_group"}:
+            continue
+        props = resource.properties or {}
+        try:
+            metadata_port = architecture.application.app_port if architecture.application else None
+            app_port = int(props.get("app_port") or props.get("port") or metadata_port or 80)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= app_port <= 65535:
+            application_ports.add(app_port)
+    application_port_rules = []
+    for port in sorted(application_ports - {80, 443, 8080}):
+        application_port_rules.extend([
+            "",
+            "  ingress {",
+            f"    from_port   = {port}",
+            f"    to_port     = {port}",
+            '    protocol    = "tcp"',
+            '    cidr_blocks = ["0.0.0.0/0"]',
+            f'    description = "Application port {port}"',
+            "  }",
+        ])
+    application_port_ingress = "\n".join(application_port_rules)
+
+    listener_ports = set()
+    for resource in architecture.resources:
+        if resource.provider_type != "aws_lb":
+            continue
+        props = resource.properties or {}
+        try:
+            listener_port = int(props.get("port") or (443 if str(props.get("protocol", "")).upper() == "HTTPS" else 80))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= listener_port <= 65535:
+            listener_ports.add(listener_port)
+    listener_port_rules = []
+    for port in sorted(listener_ports - {80, 443}):
+        listener_port_rules.extend([
+            "",
+            "  ingress {",
+            f"    from_port   = {port}",
+            f"    to_port     = {port}",
+            '    protocol    = "tcp"',
+            '    cidr_blocks = ["0.0.0.0/0"]',
+            f'    description = "Load balancer listener port {port}"',
+            "  }",
+        ])
+    listener_port_ingress = "\n".join(listener_port_rules)
+
+    if has_ec2_or_asg:
         lines.append('''# --- EC2 Security Group Auto-Provisioned ---
 resource "aws_security_group" "ec2_sg" {
   name_prefix = "ec2-sg-"
@@ -416,6 +468,8 @@ resource "aws_security_group" "ec2_sg" {
     description = "App port 8080"
   }
 
+__APPLICATION_PORT_RULES__
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -434,9 +488,9 @@ resource "aws_security_group" "ec2_sg" {
     create_before_destroy = true
   }
 }
-''')
+'''.replace("__APPLICATION_PORT_RULES__", application_port_ingress))
 
-    if has_lb and not has_custom_sg:
+    if has_lb:
         lines.append('''# --- Load Balancer Security Group Auto-Provisioned ---
 resource "aws_security_group" "lb_sg" {
   name_prefix = "lb-sg-"
@@ -459,6 +513,8 @@ resource "aws_security_group" "lb_sg" {
     description = "HTTPS"
   }
 
+__LISTENER_PORT_RULES__
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -477,7 +533,7 @@ resource "aws_security_group" "lb_sg" {
     create_before_destroy = true
   }
 }
-''')
+'''.replace("__LISTENER_PORT_RULES__", listener_port_ingress))
 
     if has_ec2_or_asg:
         used_amis = set()
@@ -558,21 +614,62 @@ data "aws_ami" "amazon_linux" {
             r_dict["properties"]["cidr_block"] = cidr
             r_dict["properties"]["cidr"] = cidr
 
-        # If architecture has application metadata and resource doesn't specify one, propagate it
-        if (
-            resource.provider_type in ("aws_instance", "aws_autoscaling_group")
-            and architecture.application
-            and not r_dict["properties"].get("docker_image")
-            and not r_dict["properties"].get("container_image")
-            and not r_dict["properties"].get("git_repo")
-            and not r_dict["properties"].get("user_data")
-        ):
-            if architecture.application.container_image:
-                r_dict["properties"]["container_image"] = architecture.application.container_image
-            if architecture.application.git_repo:
-                r_dict["properties"]["git_repo"] = architecture.application.git_repo
-            if architecture.application.app_port:
-                r_dict["properties"]["app_port"] = architecture.application.app_port
+        # Propagate architecture-level application metadata to compute nodes
+        # without overriding settings already entered on a node.
+        if resource.provider_type in ("aws_instance", "aws_autoscaling_group") and architecture.application:
+            props = r_dict["properties"]
+            source = str(props.get("deployment_source") or props.get("app_type") or "").strip().lower()
+            node_image = props.get("docker_image") or props.get("container_image")
+            node_repo = props.get("git_repo_url") or props.get("git_repo")
+            node_script = props.get("startup_script") or props.get("user_data")
+
+            if not props.get("app_port") and architecture.application.app_port:
+                props["app_port"] = architecture.application.app_port
+
+            if source == "docker" and not node_image and architecture.application.container_image:
+                props["container_image"] = architecture.application.container_image
+            elif source == "git" and not node_repo and architecture.application.git_repo:
+                props["git_repo"] = architecture.application.git_repo
+            elif source in {"", "none"} and not (node_image or node_repo or node_script):
+                if architecture.application.container_image:
+                    props["container_image"] = architecture.application.container_image
+                elif architecture.application.git_repo:
+                    props["git_repo"] = architecture.application.git_repo
+
+        if resource.provider_type == "aws_lb":
+            resource_by_id = {item.id: item for item in architecture.resources}
+            lb_targets = []
+            for connection in architecture.connections:
+                if connection.from_ == resource.id:
+                    target = resource_by_id.get(connection.to)
+                elif connection.to == resource.id:
+                    target = resource_by_id.get(connection.from_)
+                else:
+                    continue
+                if target and target.provider_type in {"aws_instance", "aws_autoscaling_group"}:
+                    lb_targets.append(target)
+            if not lb_targets:
+                compute_targets = [
+                    item for item in architecture.resources
+                    if item.provider_type in {"aws_instance", "aws_autoscaling_group"}
+                ]
+                if len(compute_targets) == 1 and len(
+                    [item for item in architecture.resources if item.provider_type == "aws_lb"]
+                ) == 1:
+                    lb_targets = compute_targets
+            if lb_targets:
+                target_for_group_port = next(
+                    (item for item in lb_targets if item.provider_type == "aws_autoscaling_group"),
+                    lb_targets[0],
+                )
+                target_props = target_for_group_port.properties or {}
+                target_port = (
+                    target_props.get("app_port")
+                    or target_props.get("port")
+                    or (architecture.application.app_port if architecture.application else None)
+                )
+                if target_port:
+                    r_dict["properties"]["target_port"] = target_port
 
         if resource.provider_type in UNSUPPORTED_TYPES:
             unsupported.append(resource.provider_type)
@@ -619,7 +716,11 @@ data "aws_ami" "amazon_linux" {
             if pair_key not in attached_pairs:
                 attached_pairs.add(pair_key)
                 rprops = getattr(ec2, "properties", {}) or {}
-                tport = int(rprops.get("app_port") or rprops.get("port") or 80)
+                tport = int(
+                    rprops.get("app_port")
+                    or rprops.get("port")
+                    or (architecture.application.app_port if architecture.application else 80)
+                )
                 lines.append(f'''# --- Target Group Attachment ({lb.name} -> {ec2.name}) ---
 resource "aws_lb_target_group_attachment" "{lb_name}_{ec2_name}" {{
   target_group_arn = aws_lb_target_group.{lb_name}_tg.arn
@@ -655,12 +756,28 @@ resource "aws_autoscaling_attachment" "{asg_name}_tg_attachment" {{
         lb_name = _resource_name(lb.name)
         ec2_name = _resource_name(ec2.name)
         rprops = getattr(ec2, "properties", {}) or {}
-        tport = int(rprops.get("app_port") or rprops.get("port") or 80)
+        tport = int(
+            rprops.get("app_port")
+            or rprops.get("port")
+            or (architecture.application.app_port if architecture.application else 80)
+        )
         lines.append(f'''# --- Target Group Attachment ({lb.name} -> {ec2.name}) ---
 resource "aws_lb_target_group_attachment" "{lb_name}_{ec2_name}" {{
   target_group_arn = aws_lb_target_group.{lb_name}_tg.arn
   target_id        = aws_instance.{ec2_name}.id
   port             = {tport}
+}}
+''')
+
+    if len(lb_resources) == 1 and len(asg_resources) == 1 and not attached_pairs:
+        lb = lb_resources[0]
+        asg = asg_resources[0]
+        lb_name = _resource_name(lb.name)
+        asg_name = _resource_name(asg.name)
+        lines.append(f'''# --- ASG Target Group Attachment ({lb.name} -> {asg.name}) ---
+resource "aws_autoscaling_attachment" "{asg_name}_tg_attachment" {{
+  autoscaling_group_name = aws_autoscaling_group.{asg_name}.id
+  lb_target_group_arn    = aws_lb_target_group.{lb_name}_tg.arn
 }}
 ''')
 

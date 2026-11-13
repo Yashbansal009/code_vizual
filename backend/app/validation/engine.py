@@ -8,6 +8,7 @@ from app.validation.rules import (
     open_security_group,
     missing_security_group,
     missing_backup,
+    ec2_application,
 )
 
 # Registry of all rules — add new rules here
@@ -17,6 +18,7 @@ _RULES = [
     open_security_group,
     missing_security_group,
     missing_backup,
+    ec2_application,
 ]
 
 

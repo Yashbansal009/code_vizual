@@ -318,6 +318,13 @@ export function generateTerraform(
           const escaped = script.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
           mainLines.push(`  user_data = base64encode("${escaped}")`);
         }
+        if (
+          (node.config.deployment_source === 'docker' && node.config.docker_image) ||
+          (node.config.deployment_source === 'script' && node.config.startup_script) ||
+          (node.config.deployment_source === 'git' && node.config.git_repo_url)
+        ) {
+          mainLines.push('  user_data_replace_on_change = true');
+        }
         mainLines.push('  tags = merge(local.common_tags, {');
         mainLines.push(`    Name = "${node.name}"`);
         mainLines.push('  })');

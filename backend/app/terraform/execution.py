@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 import json
+import time
 from typing import Dict, Any, Tuple, Optional
 from pathlib import Path
 
@@ -51,18 +52,15 @@ class TerraformExecutor:
         return deploy_dir
 
     def _clean_stale_state(self, deploy_dir: str) -> None:
-        """Remove stale Terraform state and lock files before a fresh run.
+        """Remove stale Terraform state before a fresh run.
 
         A failed previous deployment leaves behind a terraform.tfstate that
         references AWS ARNs that may no longer exist. Terraform tries to
         refresh those resources and raises 'not a valid ARN' errors.
-        Deleting the state forces a clean deploy.
+        Deleting the state forces a clean deploy. Keep the provider dependency
+        lock file; it is not state and avoids unnecessary registry lookups.
         """
-        stale_files = [
-            "terraform.tfstate",
-            "terraform.tfstate.backup",
-            ".terraform.lock.hcl",
-        ]
+        stale_files = ["terraform.tfstate", "terraform.tfstate.backup"]
         for fname in stale_files:
             fpath = os.path.join(deploy_dir, fname)
             try:
@@ -80,42 +78,55 @@ class TerraformExecutor:
         if "/usr/local/bin" not in run_env.get("PATH", ""):
             run_env["PATH"] = f"/usr/local/bin:{run_env.get('PATH', '')}"
 
-        init_result = subprocess.run(
-            ["terraform", "init", "-no-color"],
-            cwd=deploy_dir,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=run_env,
-        )
-        if init_result.returncode == 0:
-            return True, ""
-
-        init_err = init_result.stderr or init_result.stdout
-        # If provider installation failed due to corrupted .terraform directory, broken symlinks, or lock collision
         corrupt_indicators = ("file exists", "failed to install provider", "mkdir", "lock")
-        if any(ind in init_err.lower() for ind in corrupt_indicators):
-            tf_dir = os.path.join(deploy_dir, ".terraform")
-            lock_file = os.path.join(deploy_dir, ".terraform.lock.hcl")
-            if os.path.exists(tf_dir):
-                shutil.rmtree(tf_dir, ignore_errors=True)
-            if os.path.exists(lock_file):
-                try:
-                    os.remove(lock_file)
-                except OSError:
-                    pass
+        network_indicators = (
+            "failed to request discovery",
+            "could not connect to registry.terraform.io",
+            "lookup registry.terraform.io",
+            "connection reset",
+            "tls handshake timeout",
+            "network is unreachable",
+        )
+        cache_repaired = False
 
-            retry_init = subprocess.run(
+        # Registry DNS can fail briefly after a local rebuild or container restart.
+        # Retry only those transient failures so the user does not need to launch
+        # the whole deployment again.
+        for attempt in range(3):
+            init_result = subprocess.run(
                 ["terraform", "init", "-no-color"],
                 cwd=deploy_dir,
                 capture_output=True,
                 text=True,
-                timeout=240,
+                timeout=180 if attempt == 0 else 240,
                 env=run_env,
             )
-            if retry_init.returncode == 0:
+            if init_result.returncode == 0:
                 return True, ""
-            return False, retry_init.stderr or retry_init.stdout
+
+            init_err = init_result.stderr or init_result.stdout
+            lower_err = init_err.lower()
+
+            # If provider installation failed due to corrupted .terraform files,
+            # clear them once before retrying init.
+            if not cache_repaired and any(ind in lower_err for ind in corrupt_indicators):
+                tf_dir = os.path.join(deploy_dir, ".terraform")
+                lock_file = os.path.join(deploy_dir, ".terraform.lock.hcl")
+                if os.path.exists(tf_dir):
+                    shutil.rmtree(tf_dir, ignore_errors=True)
+                if os.path.exists(lock_file):
+                    try:
+                        os.remove(lock_file)
+                    except OSError:
+                        pass
+                cache_repaired = True
+                continue
+
+            if attempt < 2 and any(ind in lower_err for ind in network_indicators):
+                time.sleep(2 ** attempt)
+                continue
+
+            return False, init_err
 
         return False, init_err
 
@@ -201,9 +212,17 @@ class TerraformExecutor:
                     "error": f"Terraform init failed: {init_err}",
                 }
             
+            plan_file = os.path.join(deploy_dir, "deployment.tfplan")
+            if os.path.exists(plan_file):
+                os.remove(plan_file)
+
             # Run plan with high parallelism for speed
+            plan_cmd = [
+                "terraform", "plan", "-no-color", "-json", "-parallelism=30",
+                f"-out={plan_file}",
+            ]
             result = subprocess.run(
-                ["terraform", "plan", "-no-color", "-json", "-parallelism=30"],
+                plan_cmd,
                 cwd=deploy_dir,
                 capture_output=True,
                 text=True,
@@ -221,8 +240,10 @@ class TerraformExecutor:
                 state_file = os.path.join(deploy_dir, "terraform.tfstate")
                 if os.path.exists(state_file) and any(ind in combined_err for ind in stale_indicators):
                     self._clean_stale_state(deploy_dir)
+                    if os.path.exists(plan_file):
+                        os.remove(plan_file)
                     retry_result = subprocess.run(
-                        ["terraform", "plan", "-no-color", "-json", "-parallelism=30"],
+                        plan_cmd,
                         cwd=deploy_dir,
                         capture_output=True,
                         text=True,
@@ -291,17 +312,30 @@ class TerraformExecutor:
             env.update(aws_env)
         
         try:
-            # Always init first (apply may run in a different worker than plan)
-            init_ok, init_err = self._run_terraform_init(deploy_dir, env)
-            if not init_ok:
-                return False, {
-                    "success": False,
-                    "error": f"Terraform init failed: {init_err}",
-                }
+            # The approved plan already initialized this deployment directory.
+            # Re-running init here repeats provider/registry work and can fail on
+            # transient registry DNS issues. Fall back to init only if the plan's
+            # initialized files are missing (for example, after a volume reset).
+            initialized = (
+                os.path.isdir(os.path.join(deploy_dir, ".terraform"))
+                and os.path.isfile(os.path.join(deploy_dir, ".terraform.lock.hcl"))
+            )
+            if not initialized:
+                init_ok, init_err = self._run_terraform_init(deploy_dir, env)
+                if not init_ok:
+                    return False, {
+                        "success": False,
+                        "error": f"Terraform init failed: {init_err}",
+                    }
 
-            # Build command with auto-approve and parallelism
+            # Apply the exact plan that was reviewed and approved. Running apply
+            # without a saved plan makes Terraform calculate another full plan.
             cmd = ["terraform", "apply", "-no-color", "-parallelism=30"]
-            if auto_approve:
+            saved_plan = os.path.join(deploy_dir, "deployment.tfplan")
+            has_saved_plan = auto_approve and os.path.isfile(saved_plan)
+            if has_saved_plan:
+                cmd.append(saved_plan)
+            elif auto_approve:
                 cmd.append("-auto-approve")
             
             result = subprocess.run(
@@ -320,6 +354,15 @@ class TerraformExecutor:
                 combined_err = (apply_output + " " + (result.stderr or "")).lower()
                 state_file = os.path.join(deploy_dir, "terraform.tfstate")
                 if os.path.exists(state_file) and any(ind in combined_err for ind in stale_indicators):
+                    # A saved plan must not be silently changed after approval.
+                    # Ask the caller to generate and approve a fresh plan instead.
+                    if has_saved_plan:
+                        err_msg = _extract_terraform_error(apply_output, result.stderr)
+                        return False, {
+                            "success": False,
+                            "apply_output": apply_output,
+                            "error": f"Terraform state changed after approval. Generate a new plan and approve it again.\n{err_msg}",
+                        }
                     self._clean_stale_state(deploy_dir)
                     retry_result = subprocess.run(
                         cmd,
@@ -367,6 +410,13 @@ class TerraformExecutor:
                 "success": False,
                 "error": str(e),
             }
+        finally:
+            saved_plan = os.path.join(deploy_dir, "deployment.tfplan")
+            if os.path.exists(saved_plan):
+                try:
+                    os.remove(saved_plan)
+                except OSError:
+                    pass
 
     def get_outputs(self, deployment_id: int, aws_env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Retrieve terraform outputs."""

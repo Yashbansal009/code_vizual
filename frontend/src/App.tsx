@@ -442,24 +442,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Architecture generation panel */}
-              {showAI && (
-                <div className="w-72 flex-shrink-0 border-l border-slate-800">
-                  <AIAssistant
-                    onGenerate={handleAIGenerate}
-                    pendingGraph={pendingGraph}
-                    onAccept={handleAIAccept}
-                    onReject={handleAIReject}
-                    issues={issues}
-                    onClose={() => setShowAI(false)}
-                    isGenerating={isAIGenerating}
-                    aiExplanation={aiExplanation}
-                    aiWarnings={aiWarnings}
-                    aiStatus={aiStatus}
-                    onRefreshAIStatus={refreshAIStatus}
-                  />
-                </div>
-              )}
             </div>
 
             <ResizablePanel side="right" initialWidth={300} minWidth={240} maxWidth={420} collapsed={rightCollapsed} onToggleCollapse={() => setRightCollapsed(!rightCollapsed)}>
@@ -535,6 +517,24 @@ export default function App() {
             </div>
           </>
         )}
+
+        {showAI && (
+          <div className="w-72 flex-shrink-0 border-l border-slate-800">
+            <AIAssistant
+              onGenerate={handleAIGenerate}
+              pendingGraph={pendingGraph}
+              onAccept={handleAIAccept}
+              onReject={handleAIReject}
+              issues={issues}
+              onClose={() => setShowAI(false)}
+              isGenerating={isAIGenerating}
+              aiExplanation={aiExplanation}
+              aiWarnings={aiWarnings}
+              aiStatus={aiStatus}
+              onRefreshAIStatus={refreshAIStatus}
+            />
+          </div>
+        )}
       </div>
 
       {/* Status bar */}
@@ -553,6 +553,7 @@ export default function App() {
           key={ws.activeId ?? 'deploy-modal'}
           open={deployOpen}
           onClose={() => setDeployOpen(false)}
+          onEditArchitecture={() => setView('design')}
           resourceCount={nodes.length}
           estimatedCost={totalCost}
           errorCount={errorCount}

@@ -124,13 +124,30 @@ export function toBackendArchitecture(
       properties.engine_version = properties.engine_version || (properties.engine === 'postgres' ? '16' : '8.0');
       properties.instance_class = properties.instance_class || 'db.t3.micro';
       properties.allocated_storage = Number(properties.allocated_storage || 20);
-    } else if (node.kind === 'ec2') {
+    } else if (node.kind === 'ec2' || node.kind === 'asg') {
       properties.instance_type = properties.instance_type || 't3.micro';
-      properties.ami = properties.ami || (node.config?.ami as string) || 'amazon-linux-2023';
-      properties.app_port = 80;
+      if (node.kind === 'ec2') {
+        properties.ami = properties.ami || (node.config?.ami as string) || 'amazon-linux-2023';
+      }
+      properties.app_port = Number(properties.app_port || 80);
+      const deploymentSource = String(properties.deployment_source || 'none').toLowerCase();
+      if (deploymentSource === 'docker') {
+        properties.app_type = 'docker';
+        properties.container_port = Number(properties.docker_port || 80);
+      } else if (deploymentSource === 'git') {
+        properties.app_type = 'git';
+        properties.git_repo = properties.git_repo_url;
+        properties.git_branch = properties.git_branch || 'main';
+        properties.container_port = Number(properties.docker_port || 80);
+      } else if (deploymentSource === 'script') {
+        properties.app_type = 'script';
+        properties.user_data = properties.startup_script;
+      }
     } else if (node.kind === 'alb') {
       properties.port = Number(properties.port || 80);
       properties.protocol = properties.protocol || 'HTTP';
+      properties.target_protocol = properties.target_protocol || 'HTTP';
+      properties.health_check_path = properties.health_check_path || '/';
     }
 
     return {
@@ -369,7 +386,7 @@ export const ArchitectureService = {
     return response.json();
   },
 
-  async destroyDeployment(deploymentId: number, credentials: AWSCredentials): Promise<{ ok: boolean; error?: string; output?: string }> {
+  async destroyDeployment(deploymentId: number, credentials?: AWSCredentials): Promise<{ ok: boolean; error?: string; output?: string }> {
     const headers = buildAwsHeaders(credentials);
     const response = await fetch(`/api/deployments/${deploymentId}/destroy`, {
       method: 'POST',

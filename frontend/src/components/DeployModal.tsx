@@ -11,6 +11,7 @@ import { explainDeployError, type ExplainedError } from '@/lib/errorExplainer';
 interface DeployModalProps {
   open: boolean;
   onClose: () => void;
+  onEditArchitecture?: () => void;
   resourceCount: number;
   estimatedCost: number;
   errorCount: number;
@@ -33,9 +34,34 @@ interface LogEntry {
   level: 'info' | 'success' | 'error';
 }
 
+const AWS_DEPLOY_CREDENTIALS_SESSION_KEY = 'cloud-vizual.aws-deploy-credentials.v1';
+
+interface SavedAwsDeployCredentials {
+  accessKeyId: string;
+  secretAccessKey: string;
+  region?: string;
+}
+
+function readSavedAwsDeployCredentials(): SavedAwsDeployCredentials | null {
+  try {
+    const raw = window.sessionStorage.getItem(AWS_DEPLOY_CREDENTIALS_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedAwsDeployCredentials>;
+    if (typeof parsed.accessKeyId !== 'string' || typeof parsed.secretAccessKey !== 'string') return null;
+    return {
+      accessKeyId: parsed.accessKeyId,
+      secretAccessKey: parsed.secretAccessKey,
+      region: typeof parsed.region === 'string' ? parsed.region : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function DeployModal({
   open,
   onClose,
+  onEditArchitecture,
   resourceCount,
   estimatedCost,
   errorCount,
@@ -52,8 +78,10 @@ export function DeployModal({
   const [existingDeployment, setExistingDeployment] = useState<DeploymentRecord | null>(null);
   const [destroyState, setDestroyState] = useState<DestroyState>('idle');
   const [destroyError, setDestroyError] = useState('');
-  const [accessKey, setAccessKey] = useState('');
-  const [secretKey, setSecretKey] = useState('');
+  const [savedAwsCredentials] = useState(readSavedAwsDeployCredentials);
+  const [accessKey, setAccessKey] = useState(savedAwsCredentials?.accessKeyId ?? '');
+  const [secretKey, setSecretKey] = useState(savedAwsCredentials?.secretAccessKey ?? '');
+  const [useServerAwsCredentials, setUseServerAwsCredentials] = useState(false);
   const [region, setRegion] = useState(defaultRegion || 'ap-south-1');
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [endpoint, setEndpoint] = useState('');
@@ -65,11 +93,28 @@ export function DeployModal({
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [copiedError, setCopiedError] = useState(false);
   const isCancelledRef = useRef(false);
+  const deployRequestInFlightRef = useRef(false);
 
   const timeEstimate = useMemo(() => estimateDeploymentTimes(nodes, resourceCount), [nodes, resourceCount]);
   const estimatedMinutes = timeEstimate.deployMin;
   const explainedError = useMemo(() => explainDeployError(errorMessage), [errorMessage]);
   const explainedDestroyError = useMemo(() => explainDeployError(destroyError), [destroyError]);
+
+  useEffect(() => {
+    try {
+      if (accessKey.trim() && secretKey.trim()) {
+        window.sessionStorage.setItem(AWS_DEPLOY_CREDENTIALS_SESSION_KEY, JSON.stringify({
+          accessKeyId: accessKey.trim(),
+          secretAccessKey: secretKey.trim(),
+          region: region.trim(),
+        }));
+      } else {
+        window.sessionStorage.removeItem(AWS_DEPLOY_CREDENTIALS_SESSION_KEY);
+      }
+    } catch {
+      // Keep the form usable if this browser blocks session storage.
+    }
+  }, [accessKey, secretKey, region]);
 
   useEffect(() => {
     let timer: any = null;
@@ -90,8 +135,14 @@ export function DeployModal({
   useEffect(() => {
     if (!open) {
       isCancelledRef.current = true;
+      setUseServerAwsCredentials(false);
       return;
     }
+
+    // syncArchitecture assigns backendArchitectureId during provisioning. Do
+    // not treat that assignment as an architecture switch and reset the live
+    // workflow UI (which would expose Close and interrupt approval/apply).
+    if (deployRequestInFlightRef.current) return;
 
     isCancelledRef.current = false;
     setMode('select');
@@ -137,16 +188,24 @@ export function DeployModal({
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   const handleClose = () => {
+    // Closing during an active workflow interrupts the client-side plan/apply
+    // sequence and can leave a plan_ready deployment blocking future attempts.
+    if (deployRequestInFlightRef.current || destroyState === 'destroying') return;
+
     isCancelledRef.current = true;
     setMode('select');
     setLogs([]);
     setErrorMessage('');
     setEndpoint('');
     setOutputs({});
+    setUseServerAwsCredentials(false);
     onClose();
   };
 
   const runContinuousDeploy = async () => {
+    if (deployRequestInFlightRef.current) return;
+    deployRequestInFlightRef.current = true;
+
     setMode('applying');
     setLogs([]);
     setErrorMessage('');
@@ -159,6 +218,19 @@ export function DeployModal({
       secretAccessKey: secretKey.trim(),
       region: region.trim(),
     };
+
+    const localDockerImage = nodes.find((node) =>
+      ['ec2', 'asg'].includes(node.kind) && /^sha256:[a-f0-9]{64}$/i.test(String(node.config.docker_image ?? '').trim())
+    );
+    if (localDockerImage) {
+      const message = `Image "${localDockerImage.config.docker_image}" is a local Docker image ID. Push it to a container registry and use a registry image such as username/app:tag; AWS cannot pull an image stored only on this computer.`;
+      setErrorMessage(message);
+      setDeployStage('Choose a registry image before deploying');
+      addLog(message, 'error');
+      setMode('failed');
+      deployRequestInFlightRef.current = false;
+      return;
+    }
 
     try {
       // Step 1: Sync active architecture to backend
@@ -260,7 +332,7 @@ export function DeployModal({
           applyCompleted = true;
           setDeployProgress(100);
           setDeployStage('Deployment complete!');
-          addLog('Terraform apply succeeded! All AWS resources are live.', 'success');
+          addLog('Terraform apply succeeded. AWS resources were created; application health is not verified.', 'success');
 
           const tfOutputs = currentDep.terraform_outputs || {};
           setOutputs(tfOutputs);
@@ -306,17 +378,20 @@ export function DeployModal({
       addLog(`Deployment failed: ${msg}`, 'error');
       setDeployStage('Deployment failed');
       setMode('failed');
+    } finally {
+      deployRequestInFlightRef.current = false;
     }
   };
 
   const runDestroy = async () => {
     if (destroyState === 'idle') {
+      setDestroyError('');
       setDestroyState('confirming');
       return;
     }
-    if (!accessKey || !secretKey) {
-      setDestroyState('error');
-      setDestroyError('AWS Access Key ID and Secret Access Key are required to destroy infrastructure.');
+    if ((!accessKey.trim() || !secretKey.trim()) && !useServerAwsCredentials) {
+      setDestroyState('confirming');
+      setDestroyError('Enter AWS credentials to continue.');
       return;
     }
     if (!existingDeployment) {
@@ -330,7 +405,7 @@ export function DeployModal({
     addLog(`Initiating 'terraform destroy' on AWS (${region})...`, 'info');
     addLog(`Estimated teardown duration: ~${timeEstimate.destroyTimeStr}${timeEstimate.bottleneck ? ` (due to ${timeEstimate.bottleneck} safe cleanup)` : ''}...`, 'info');
 
-    const credentials: AWSCredentials = {
+    const credentials: AWSCredentials | undefined = useServerAwsCredentials ? undefined : {
       accessKeyId: accessKey.trim(),
       secretAccessKey: secretKey.trim(),
       region: region.trim(),
@@ -349,6 +424,7 @@ export function DeployModal({
       setExistingDeployment(null);
       setEndpoint('');
       setOutputs({});
+      setUseServerAwsCredentials(false);
       addLog('Terraform destroy completed successfully! All AWS resources removed.', 'success');
     } catch (error) {
       setDestroyState('error');
@@ -402,7 +478,14 @@ export function DeployModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={handleClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      onClick={(event) => {
+        const clickedBackdrop = event.target === event.currentTarget;
+        const operationInProgress = deployRequestInFlightRef.current || destroyState === 'destroying';
+        if (clickedBackdrop && !operationInProgress) handleClose();
+      }}
+    >
       <div className={`w-full ${mode === 'done' ? 'max-w-4xl' : 'max-w-lg'} bg-slate-900 rounded-2xl border border-slate-800 shadow-2xl overflow-hidden`} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center gap-3">
@@ -411,13 +494,18 @@ export function DeployModal({
           </div>
           <div className="flex-1">
             <h2 className="text-sm font-semibold text-slate-100">
-              {mode === 'done' ? 'Cloud Deployment Live' : mode === 'failed' ? 'Deployment Failed' : 'Deploy to AWS'}
+              {mode === 'done' ? 'AWS Resources Created' : mode === 'failed' ? 'Deployment Failed' : 'Deploy to AWS'}
             </h2>
             <p className="text-[11px] text-slate-400">
-              {mode === 'done' ? `Architecture "${projectName}" is live on AWS` : `Target architecture: "${projectName}" (${resourceCount} resources)`}
+              {mode === 'done' ? `AWS resources for "${projectName}" were created` : `Target architecture: "${projectName}" (${resourceCount} resources)`}
             </p>
           </div>
-          <button onClick={handleClose} className="text-slate-500 hover:text-slate-300 transition-colors">
+          <button
+            onClick={handleClose}
+            disabled={deployRequestInFlightRef.current || destroyState === 'destroying'}
+            title={deployRequestInFlightRef.current || destroyState === 'destroying' ? 'Wait for the AWS operation to finish' : 'Close'}
+            className="text-slate-500 hover:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -442,7 +530,10 @@ export function DeployModal({
                       {endpoint}<ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />
                     </a>
                   )}
-                  {destroyState === 'confirming' && (
+                  <p className="text-[11px] text-slate-400">
+                    This AWS deployment remains active after app restarts. Destroy it here when you no longer need it.
+                  </p>
+                  {(destroyState === 'confirming' || destroyState === 'error') && (
                     <div className="p-2.5 rounded-lg bg-red-950/60 border border-red-500/40 text-xs text-red-200 space-y-1">
                       <p className="font-semibold text-red-300">⚠️ Confirm: Destroy all {resourceCount} resources on AWS?</p>
                       <p className="text-[11px] text-red-300/80">
@@ -453,15 +544,72 @@ export function DeployModal({
                       </p>
                     </div>
                   )}
+                  {(destroyState === 'confirming' || destroyState === 'error') && (
+                    <div className="space-y-2 rounded-lg bg-slate-950/50 border border-slate-700 p-3">
+                      <p className="text-[11px] text-slate-300">
+                        Use backend credentials or enter AWS keys. Browser-entered keys are kept only for this tab session so retries do not ask again.
+                      </p>
+                      <label className="flex items-start gap-2 text-[11px] text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={useServerAwsCredentials}
+                          onChange={(e) => { setUseServerAwsCredentials(e.target.checked); setDestroyError(''); }}
+                          className="mt-0.5 accent-orange-500"
+                        />
+                        Use AWS credentials configured in the backend environment (.env)
+                      </label>
+                      {!useServerAwsCredentials && <>
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block" htmlFor="destroy-aws-access-key">
+                          AWS Access Key ID
+                        </label>
+                        <input
+                          id="destroy-aws-access-key"
+                          type="password"
+                          autoComplete="off"
+                          value={accessKey}
+                          onChange={(e) => { setAccessKey(e.target.value); setDestroyError(''); }}
+                          placeholder="AKIA..."
+                          className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-orange-500 transition-colors font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block" htmlFor="destroy-aws-secret-key">
+                          AWS Secret Access Key
+                        </label>
+                        <input
+                          id="destroy-aws-secret-key"
+                          type="password"
+                          autoComplete="new-password"
+                          value={secretKey}
+                          onChange={(e) => { setSecretKey(e.target.value); setDestroyError(''); }}
+                          placeholder="Enter AWS secret access key"
+                          className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-orange-500 transition-colors font-mono"
+                        />
+                      </div>
+                      </>}
+                      {destroyError && <p className="text-xs text-red-400">{destroyError}</p>}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDestroyState('idle');
+                          setDestroyError('');
+                          setUseServerAwsCredentials(false);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                   <button
                     onClick={runDestroy}
-                    disabled={destroyState === 'destroying'}
+                    disabled={destroyState === 'destroying' || ((destroyState === 'confirming' || destroyState === 'error') && ((!accessKey.trim() || !secretKey.trim()) && !useServerAwsCredentials))}
                     className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-red-600/20 border border-red-500/50 text-red-400 hover:bg-red-600/40 hover:border-red-500 disabled:opacity-60 text-xs font-bold transition-colors"
                   >
                     {destroyState === 'destroying' ? <Hourglass className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                     {destroyButtonLabel}
                   </button>
-                  {destroyState === 'error' && <p className="text-xs text-red-400">{destroyError}</p>}
                 </div>
               )}
               {destroyState === 'destroyed' && (
@@ -569,6 +717,22 @@ export function DeployModal({
               <div className="rounded-lg bg-amber-500/10 border border-amber-500/20 p-3 text-xs text-amber-300/90 leading-relaxed">
                 AWS credentials are transmitted securely to provision infrastructure for <strong className="text-amber-200">{projectName}</strong> ({resourceCount} resources).
               </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>{accessKey && secretKey ? 'Credentials saved for this browser tab session.' : 'Credentials will be kept for this browser tab session.'}</span>
+                {(accessKey || secretKey) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccessKey('');
+                      setSecretKey('');
+                      try { window.sessionStorage.removeItem(AWS_DEPLOY_CREDENTIALS_SESSION_KEY); } catch { /* storage may be blocked */ }
+                    }}
+                    className="text-slate-500 hover:text-red-300 transition-colors"
+                  >
+                    Forget saved keys
+                  </button>
+                )}
+              </div>
               <div className="space-y-3">
                 <div>
                   <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5 block">AWS Access Key ID</label>
@@ -615,7 +779,7 @@ export function DeployModal({
                 </button>
                 <button
                   onClick={runContinuousDeploy}
-                  disabled={!accessKey || !secretKey}
+                  disabled={!accessKey || !secretKey || mode === 'applying'}
                   className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:bg-slate-800 disabled:text-slate-600 text-white text-sm font-medium transition-colors shadow-lg shadow-orange-500/20"
                 >
                   <Rocket className="w-4 h-4" /> Provision on AWS
@@ -670,33 +834,53 @@ export function DeployModal({
               />
               <LogView logs={logs} />
               <div className="flex gap-2">
-                <button
-                  onClick={() => setMode('credentials')}
-                  className="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
-                >
-                  Edit Credentials / Region
-                </button>
-                <button
-                  onClick={runContinuousDeploy}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-white text-xs font-semibold transition-colors shadow-lg shadow-orange-500/20"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Retry Deployment
-                </button>
+                {explainedError.suggestedAction === 'edit_properties' ? (
+                  <>
+                    <button
+                      onClick={() => { handleClose(); onEditArchitecture?.(); }}
+                      className="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+                    >
+                      Edit Architecture
+                    </button>
+                    <button
+                      onClick={handleClose}
+                      className="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+                    >
+                      Close
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => setMode('credentials')}
+                      className="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+                    >
+                      Edit Credentials / Region
+                    </button>
+                    <button
+                      onClick={runContinuousDeploy}
+                      disabled={mode === 'applying'}
+                      className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:bg-slate-800 disabled:text-slate-600 text-white text-xs font-semibold transition-colors shadow-lg shadow-orange-500/20"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Retry Deployment
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}
 
           {mode === 'done' && (
             <>
-              <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-300">
+                <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm text-emerald-300">
                 <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
-                Deployment successful — resources created on your AWS account!
+                  AWS resources were created. Check the application endpoint after startup completes and the load balancer marks its target healthy.
               </div>
 
               {endpoint && (
                 <div className="rounded-xl bg-cyan-950/60 border border-cyan-500/40 p-5 flex flex-col sm:flex-row sm:items-center gap-4">
                   <div className="flex-1 min-w-0">
-                    <p className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-2">Live Resource Endpoint / Console</p>
+                    <p className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-2">Resource Endpoint / Console</p>
                     <a href={endpoint} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-base font-semibold text-white hover:text-cyan-200 break-all">
                       {endpoint}<ExternalLink className="w-4 h-4 flex-shrink-0 text-cyan-300" />
                     </a>
@@ -879,6 +1063,8 @@ function DeployErrorCard({
         return { label: 'Networking Conflict', icon: <WifiOff className="w-3.5 h-3.5 text-blue-400" /> };
       case 'stale_resource':
         return { label: 'AWS State Out of Sync', icon: <RefreshCw className="w-3.5 h-3.5 text-yellow-400" /> };
+      case 'configuration':
+        return { label: 'Configuration Issue', icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> };
       default:
         return { label: 'Deployment Error', icon: <AlertTriangle className="w-3.5 h-3.5 text-red-400" /> };
     }
